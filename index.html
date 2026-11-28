@@ -1,0 +1,450 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Wackelturm</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #1b1530; overflow: hidden; touch-action: none; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script src="vendor/matter.min.js"></script>
+<script>
+(() => {
+  const { Engine, Bodies, Body, Composite, Events } = Matter;
+
+  // ---- Grundgrößen (logische Pixel) ----
+  const W = 420, H = 740;
+  const CRATE_W = 74, CRATE_H = 44;
+  const PLATFORM_W = 170;
+  const ROPE = 70;
+  const KEEP_DYNAMIC = 8;          // nur die obersten Kisten wackeln, der Rest wird fest
+  const PERFECT_TOL = 6;
+
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+  let scale = 1, offX = 0, offY = 0, dpr = 1;
+
+  function resize() {
+    dpr = window.devicePixelRatio || 1;
+    canvas.width = innerWidth * dpr;
+    canvas.height = innerHeight * dpr;
+    scale = Math.min(innerWidth / W, innerHeight / H);
+    offX = (innerWidth - W * scale) / 2;
+    offY = (innerHeight - H * scale) / 2;
+  }
+  addEventListener('resize', resize);
+  resize();
+
+  // ---- Highscore ----
+  function loadBest() { try { return +localStorage.getItem('wackelturm-best') || 0; } catch (e) { return 0; } }
+  function saveBest(v) { try { localStorage.setItem('wackelturm-best', v); } catch (e) {} }
+  let best = loadBest();
+
+  // ---- Sound (WebAudio, nur kurze Synth-Töne) ----
+  let audio = null;
+  function initAudio() {
+    if (audio) return;
+    try { audio = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {}
+  }
+  function tone(freq, dur, type = 'sine', vol = 0.25, slideTo = null, delay = 0) {
+    if (!audio) return;
+    const t = audio.currentTime + delay;
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(freq, t);
+    if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t + dur);
+    g.gain.setValueAtTime(vol, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    o.connect(g).connect(audio.destination);
+    o.start(t); o.stop(t + dur + 0.02);
+  }
+  const sfx = {
+    drop()    { tone(520, 0.08, 'triangle', 0.12, 300); },
+    klonk()   { tone(150, 0.18, 'square', 0.12, 70); tone(90, 0.22, 'sine', 0.3, 50); },
+    perfect(n){ const f = 520 * Math.pow(1.122, Math.min(n, 8)); tone(f, 0.12, 'triangle', 0.2); tone(f * 1.5, 0.18, 'triangle', 0.18, null, 0.07); },
+    over()    { tone(330, 0.5, 'sawtooth', 0.12, 80); tone(220, 0.7, 'sine', 0.2, 55, 0.1); },
+  };
+
+  // ---- Spielzustand ----
+  let engine, platform, crates, hanging, state, score, perfectStreak, t, camY, camTarget,
+      shake, particles, popups, nextCrateAt, lastLanded, overAt, newBest;
+
+  const COLORS = ['#e8a15a', '#d98b4a', '#f0b56c', '#c97c3f', '#e99a63'];
+
+  function reset() {
+    engine = Engine.create();
+    engine.gravity.y = 1;
+    engine.positionIterations = 10;
+    engine.velocityIterations = 8;
+    platform = Bodies.rectangle(W / 2, 20, PLATFORM_W, 40, { isStatic: true, friction: 1 });
+    Composite.add(engine.world, platform);
+    Events.on(engine, 'collisionStart', onCollide);
+    crates = [];
+    hanging = true;
+    score = 0;
+    perfectStreak = 0;
+    t = 0;
+    camY = camTarget = -H + 170;
+    shake = 0;
+    particles = [];
+    popups = [];
+    nextCrateAt = 0;
+    lastLanded = null;
+    newBest = false;
+  }
+
+  // ---- Kran ----
+  function hookSpeed() { return 1.5 + Math.min(score, 30) * 0.07; }   // rad/s
+  function hookAmp()   { return 115 + Math.min(score, 20) * 1.5; }
+  function swayAmp()   { return score < 5 ? 0 : Math.min(22, (score - 4) * 1.6); }
+  function hookX(time)  { return W / 2 + Math.sin(time * hookSpeed()) * hookAmp(); }
+  function hookY()      { return camY + 175; }
+  function crateOffset(time) { return Math.sin(time * hookSpeed() * 1.7 + 1) * swayAmp(); }
+  function hangingPos(time) {
+    return { x: hookX(time) + crateOffset(time), y: hookY() + ROPE + CRATE_H / 2 };
+  }
+
+  function dropCrate() {
+    if (!hanging || state !== 'play') return;
+    const p = hangingPos(t);
+    const c = Bodies.rectangle(p.x, p.y, CRATE_W, CRATE_H, {
+      friction: 0.9, frictionStatic: 1.2, restitution: 0, density: 0.002, chamfer: { radius: 3 },
+    });
+    Body.setVelocity(c, { x: 0, y: 2 });   // fällt senkrecht, so wie die Hilfslinie zeigt
+    c.landed = false;
+    c.color = COLORS[(score + crates.length) % COLORS.length];
+    c.bornAt = t;
+    crates.push(c);
+    Composite.add(engine.world, c);
+    hanging = false;
+    sfx.drop();
+  }
+
+  function onCollide(ev) {
+    for (const pair of ev.pairs) {
+      for (const [a, b] of [[pair.bodyA, pair.bodyB], [pair.bodyB, pair.bodyA]]) {
+        if (!a.landed && crates.includes(a) && (b === platform || b.landed)) land(a, b, pair);
+      }
+    }
+  }
+
+  function land(c, below, pair) {
+    if (state !== 'play') return;
+    c.landed = true;
+    const ref = lastLanded || platform;
+    const dx = Math.abs(c.position.x - ref.position.x);
+    const perfect = dx < PERFECT_TOL && below === ref;
+    score += 1;
+    const contact = pair.collision.supports[0] || c.position;
+    if (perfect) {
+      perfectStreak++;
+      score += Math.min(perfectStreak, 5);  // Combo-Bonus, gedeckelt
+      // Perfekt gesetzt: Kiste rastet ein und der Turm beruhigt sich
+      Body.setPosition(c, { x: ref.position.x, y: c.position.y });
+      Body.setAngle(c, ref.angle);
+      Body.setVelocity(c, { x: 0, y: 0 });
+      Body.setAngularVelocity(c, 0);
+      for (const o of crates) if (o.landed && !o.isStatic) {
+        Body.setAngularVelocity(o, o.angularVelocity * 0.3);
+        Body.setVelocity(o, { x: o.velocity.x * 0.3, y: o.velocity.y });
+      }
+      popups.push({ x: c.position.x, y: c.position.y - 40, text: perfectStreak > 1 ? `Perfekt x${perfectStreak}!` : 'Perfekt!', life: 1, color: '#ffe066' });
+      sfx.perfect(perfectStreak);
+      burst(contact.x, contact.y, 22, '#ffe066');
+      shake = 7;
+    } else {
+      perfectStreak = 0;
+      sfx.klonk();
+      burst(contact.x, contact.y, 10, '#d9c7a7');
+      shake = 4;
+    }
+    lastLanded = c;
+    nextCrateAt = t + 0.35;
+    freezeOld();
+  }
+
+  function freezeOld() {
+    const landed = crates.filter(c => c.landed && !c.isStatic);
+    if (landed.length <= KEEP_DYNAMIC) return;
+    const old = landed[0];
+    // nur einfrieren, wenn sie noch auf dem Turm liegt
+    if (old.position.y < 60) Body.setStatic(old, true);
+  }
+
+  function burst(x, y, n, color) {
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2, s = 1 + Math.random() * 3;
+      particles.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 1.5, life: 1, color, size: 2 + Math.random() * 3 });
+    }
+  }
+
+  function towerTop() {
+    let top = 0;
+    for (const c of crates) if (c.landed && c.position.y < 60) top = Math.min(top, c.bounds.min.y);
+    return top;
+  }
+
+  function gameOver() {
+    state = 'over';
+    overAt = performance.now();
+    if (score > best) { best = score; saveBest(best); newBest = true; }
+    sfx.over();
+    shake = 14;
+  }
+
+  // ---- Eingabe ----
+  function press() {
+    initAudio();
+    if (audio && audio.state === 'suspended') audio.resume();
+    if (state === 'title') { reset(); state = 'play'; return; }
+    if (state === 'play') { dropCrate(); return; }
+    if (state === 'over' && performance.now() - overAt > 600) { reset(); state = 'play'; }
+  }
+  canvas.addEventListener('pointerdown', e => { e.preventDefault(); press(); });
+  addEventListener('keydown', e => {
+    if (e.code === 'Space' || e.code === 'Enter') { e.preventDefault(); if (!e.repeat) press(); }
+  });
+
+  // ---- Update ----
+  const STEP = 1000 / 60;
+  let acc = 0, last = performance.now();
+
+  function update(dt) {
+    t += dt;
+    if (state !== 'title') Engine.update(engine, STEP);
+
+    if (state === 'play') {
+      if (!hanging && lastLanded && t >= nextCrateAt && crates[crates.length - 1].landed) hanging = true;
+      // eine Kiste fällt ins Leere
+      for (const c of crates) {
+        if (c.position.y > 160) { gameOver(); break; }
+      }
+      // fallende Kiste, die nie aufkommt (sollte selten passieren)
+      const cur = crates[crates.length - 1];
+      if (!hanging && cur && !cur.landed && t - cur.bornAt > 4) gameOver();
+    }
+
+    camTarget = Math.min(-H + 170, towerTop() - 480);
+    camY += (camTarget - camY) * 0.06;
+
+    for (const p of particles) { p.x += p.vx; p.y += p.vy; p.vy += 0.15; p.life -= 0.03; }
+    particles = particles.filter(p => p.life > 0);
+    for (const p of popups) { p.y -= 0.6; p.life -= 0.015; }
+    popups = popups.filter(p => p.life > 0);
+    shake *= 0.88;
+  }
+
+  // ---- Zeichnen ----
+  function drawBody(b, color) {
+    const v = b.vertices;
+    ctx.beginPath();
+    ctx.moveTo(v[0].x, v[0].y);
+    for (let i = 1; i < v.length; i++) ctx.lineTo(v[i].x, v[i].y);
+    ctx.closePath();
+    ctx.fillStyle = color;
+    ctx.fill();
+  }
+
+  function drawCrate(x, y, angle, color, frozen) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+    const w = CRATE_W, h = CRATE_H;
+    ctx.fillStyle = frozen ? shade(color, -0.18) : color;
+    roundRect(-w / 2, -h / 2, w, h, 4); ctx.fill();
+    ctx.strokeStyle = 'rgba(70,35,10,0.55)';
+    ctx.lineWidth = 3;
+    roundRect(-w / 2 + 1.5, -h / 2 + 1.5, w - 3, h - 3, 3); ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(-w / 2 + 6, -h / 2 + 6); ctx.lineTo(w / 2 - 6, h / 2 - 6);
+    ctx.moveTo(-w / 2 + 6, h / 2 - 6); ctx.lineTo(w / 2 - 6, -h / 2 + 6);
+    ctx.lineWidth = 2.5; ctx.stroke();
+    ctx.restore();
+  }
+
+  function roundRect(x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  function shade(hex, amt) {
+    const n = parseInt(hex.slice(1), 16);
+    const f = c => Math.max(0, Math.min(255, Math.round(c + c * amt)));
+    return `rgb(${f(n >> 16)},${f((n >> 8) & 255)},${f(n & 255)})`;
+  }
+
+  // Sterne für den Hintergrund, die bei großer Höhe sichtbar werden
+  const stars = Array.from({ length: 90 }, () => ({ x: Math.random() * W, y: -Math.random() * 6000 - 200, r: Math.random() * 1.6 + 0.4 }));
+
+  function draw() {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    // Himmel: wird mit der Höhe dunkler
+    const height = Math.max(0, -camY - H + 170);
+    const k = Math.min(1, height / 2500);
+    const g = ctx.createLinearGradient(0, 0, 0, canvas.height);
+    g.addColorStop(0, mix('#ff9e6d', '#120d26', k));
+    g.addColorStop(1, mix('#ffd6a0', '#2b1f4f', k));
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    const sx = (Math.random() - 0.5) * shake, sy = (Math.random() - 0.5) * shake;
+    ctx.setTransform(dpr * scale, 0, 0, dpr * scale, dpr * (offX + sx * scale), dpr * (offY + sy * scale));
+    ctx.save();
+    ctx.beginPath(); ctx.rect(-offX / scale, -offY / scale, innerWidth / scale, innerHeight / scale); ctx.clip();
+
+    ctx.save();
+    ctx.translate(0, -camY);
+
+    // Sterne
+    ctx.fillStyle = `rgba(255,255,255,${0.2 + 0.6 * k})`;
+    for (const s of stars) {
+      const y = s.y + (camY - (-H + 170)) * 0.6;   // Parallaxe
+      ctx.beginPath(); ctx.arc(s.x, y, s.r, 0, Math.PI * 2); ctx.fill();
+    }
+
+    // Hügel und Boden
+    ctx.fillStyle = '#6b4a7a';
+    ctx.beginPath(); ctx.moveTo(-200, 120);
+    for (let x = -200; x <= W + 200; x += 40) ctx.lineTo(x, 70 + Math.sin(x * 0.02) * 22);
+    ctx.lineTo(W + 200, 2000); ctx.lineTo(-200, 2000); ctx.fill();
+    ctx.fillStyle = '#4a3260';
+    ctx.fillRect(-200, 110, W + 400, 2000);
+
+    // Plattform
+    if (platform) {
+      drawBody(platform, '#5b6b8c');
+      ctx.fillStyle = '#7d8db0';
+      ctx.fillRect(platform.bounds.min.x, platform.bounds.min.y, PLATFORM_W, 6);
+      ctx.fillStyle = '#3c4560';
+      ctx.fillRect(W / 2 - 12, 40, 24, 80);
+    }
+
+    // Kisten
+    if (crates) for (const c of crates) drawCrate(c.position.x, c.position.y, c.angle, c.color, c.isStatic);
+
+    // Kran
+    if (state === 'play' || state === 'title') {
+      const time = state === 'title' ? performance.now() / 1000 : t;
+      const hx = state === 'title' ? W / 2 + Math.sin(time * 1.5) * 115 : hookX(time);
+      const hy = state === 'title' ? (-H + 170) + 175 : hookY();
+      // Schiene
+      ctx.fillStyle = '#2d2445';
+      ctx.fillRect(-20, hy - 34, W + 40, 10);
+      // Laufkatze
+      ctx.fillStyle = '#ffcf5c';
+      roundRect(hx - 18, hy - 40, 36, 20, 4); ctx.fill();
+      const off = state === 'title' ? 0 : crateOffset(time);
+      const cx = hx + off, cy = hy + ROPE + CRATE_H / 2;
+      ctx.strokeStyle = '#2d2445'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(hx, hy - 20); ctx.lineTo(cx, cy - CRATE_H / 2); ctx.stroke();
+      if (state === 'title' || hanging) {
+        const ang = Math.atan2(off, ROPE) * -0.5;
+        drawCrate(cx, cy, ang, COLORS[score ? score % COLORS.length : 0], false);
+      } else {
+        ctx.fillStyle = '#2d2445';
+        ctx.beginPath(); ctx.arc(cx, hy + ROPE, 5, 0, Math.PI * 2); ctx.fill();
+      }
+      // Hilfslinie nach unten, sehr dezent
+      if (state === 'play' && hanging) {
+        ctx.strokeStyle = 'rgba(255,255,255,0.12)'; ctx.setLineDash([4, 8]);
+        ctx.beginPath(); ctx.moveTo(cx, cy + CRATE_H / 2); ctx.lineTo(cx, cy + 600); ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
+
+    // Partikel
+    for (const p of particles) {
+      ctx.globalAlpha = Math.max(0, p.life);
+      ctx.fillStyle = p.color;
+      ctx.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
+    }
+    ctx.globalAlpha = 1;
+
+    // Popups
+    ctx.textAlign = 'center';
+    for (const p of popups) {
+      ctx.globalAlpha = Math.max(0, p.life);
+      ctx.font = 'bold 24px system-ui, sans-serif';
+      ctx.lineWidth = 5; ctx.strokeStyle = 'rgba(40,20,60,0.8)';
+      ctx.strokeText(p.text, p.x, p.y);
+      ctx.fillStyle = p.color; ctx.fillText(p.text, p.x, p.y);
+    }
+    ctx.globalAlpha = 1;
+    ctx.restore();
+
+    // ---- HUD ----
+    ctx.textAlign = 'center';
+    if (state === 'play' || state === 'over') {
+      ctx.font = 'bold 64px system-ui, sans-serif';
+      ctx.lineWidth = 8; ctx.strokeStyle = 'rgba(40,20,60,0.5)';
+      ctx.strokeText(score, W / 2, 96);
+      ctx.fillStyle = '#fff'; ctx.fillText(score, W / 2, 96);
+      ctx.font = '600 16px system-ui, sans-serif';
+      ctx.fillStyle = 'rgba(255,255,255,0.75)';
+      ctx.fillText(`Rekord ${best}`, W / 2, 122);
+    }
+
+    if (state === 'title') {
+      panel(H * 0.52, 'Wackelturm', 'Tippen oder Leertaste: Kiste fallen lassen', 'Tippen zum Starten', `Rekord ${best}`);
+    }
+    if (state === 'over') {
+      ctx.fillStyle = 'rgba(20,10,40,0.45)';
+      ctx.fillRect(-offX / scale, -offY / scale, innerWidth / scale, innerHeight / scale);
+      panel(H * 0.42, 'Eingestürzt!', `${score} ${score === 1 ? 'Punkt' : 'Punkte'}${newBest ? ' · neuer Rekord!' : ''}`,
+            'Tippen für noch eine Runde', `Rekord ${best}`);
+    }
+    ctx.restore();
+  }
+
+  function panel(y, title, sub, cta, foot) {
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 54px system-ui, sans-serif';
+    ctx.lineWidth = 8; ctx.strokeStyle = 'rgba(40,20,60,0.6)';
+    ctx.strokeText(title, W / 2, y); ctx.fillStyle = '#fff'; ctx.fillText(title, W / 2, y);
+    ctx.font = '600 18px system-ui, sans-serif';
+    ctx.fillStyle = '#fff3d6'; ctx.fillText(sub, W / 2, y + 40);
+    const pulse = 0.6 + 0.4 * Math.sin(performance.now() / 250);
+    ctx.globalAlpha = pulse;
+    ctx.font = 'bold 22px system-ui, sans-serif';
+    ctx.fillStyle = '#ffe066'; ctx.fillText(cta, W / 2, y + 90);
+    ctx.globalAlpha = 1;
+    ctx.font = '600 15px system-ui, sans-serif';
+    ctx.fillStyle = 'rgba(255,255,255,0.7)'; ctx.fillText(foot, W / 2, y + 120);
+  }
+
+  function mix(a, b, k) {
+    const pa = parseInt(a.slice(1), 16), pb = parseInt(b.slice(1), 16);
+    const ch = s => Math.round(((pa >> s) & 255) * (1 - k) + ((pb >> s) & 255) * k);
+    return `rgb(${ch(16)},${ch(8)},${ch(0)})`;
+  }
+
+  // ---- Loop ----
+  function frame(now) {
+    acc += Math.min(100, now - last);
+    last = now;
+    while (acc >= STEP) { update(STEP / 1000); acc -= STEP; }
+    draw();
+    requestAnimationFrame(frame);
+  }
+
+  reset();
+  state = 'title';
+  // kleine Debug-Schnittstelle für automatische Tests
+  window.__game = {
+    get state() { return state; }, get score() { return score; }, press,
+    aim() { const ref = lastLanded || platform; return hanging ? hangingPos(t).x - ref.position.x : null; },
+  };
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
