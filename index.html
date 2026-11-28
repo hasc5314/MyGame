@@ -4,9 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Wackelturm</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&display=swap">
 <style>
   html, body { margin: 0; height: 100%; background: #1b1530; overflow: hidden; touch-action: none; }
-  canvas { display: block; width: 100vw; height: 100vh; }
+  canvas { display: block; width: 100%; height: 100%; }
 </style>
 </head>
 <body>
@@ -23,13 +26,16 @@
   const ROPE = 70;
   const KEEP_DYNAMIC = 8;          // nur die obersten Kisten wackeln, der Rest wird fest
   const PERFECT_TOL = 6;
+  const CAM_START = -H + 170;
+  const PX_PER_M = CRATE_H;        // eine Kiste = ein Meter
+  const FONT = '"Fredoka", "Trebuchet MS", system-ui, sans-serif';
 
   const canvas = document.getElementById('c');
   const ctx = canvas.getContext('2d');
   let scale = 1, offX = 0, offY = 0, dpr = 1;
 
   function resize() {
-    dpr = window.devicePixelRatio || 1;
+    dpr = Math.min(window.devicePixelRatio || 1, 2.5);
     canvas.width = innerWidth * dpr;
     canvas.height = innerHeight * dpr;
     scale = Math.min(innerWidth / W, innerHeight / H);
@@ -38,11 +44,13 @@
   }
   addEventListener('resize', resize);
   resize();
+  if (document.fonts && document.fonts.load) document.fonts.load('700 20px Fredoka').catch(() => {});
 
-  // ---- Highscore ----
-  function loadBest() { try { return +localStorage.getItem('wackelturm-best') || 0; } catch (e) { return 0; } }
-  function saveBest(v) { try { localStorage.setItem('wackelturm-best', v); } catch (e) {} }
-  let best = loadBest();
+  // ---- Rekorde ----
+  function loadNum(k) { try { return +localStorage.getItem(k) || 0; } catch (e) { return 0; } }
+  function saveNum(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+  let best = loadNum('wackelturm-best');
+  let bestHeight = loadNum('wackelturm-best-h');   // in Metern
 
   // ---- Sound (WebAudio, nur kurze Synth-Töne) ----
   let audio = null;
@@ -69,11 +77,181 @@
     over()    { tone(330, 0.5, 'sawtooth', 0.12, 80); tone(220, 0.7, 'sine', 0.2, 55, 0.1); },
   };
 
+  // ---- Hilfsfunktionen ----
+  function rr(g, x, y, w, h, r) {
+    g.beginPath();
+    g.moveTo(x + r, y);
+    g.arcTo(x + w, y, x + w, y + h, r);
+    g.arcTo(x + w, y + h, x, y + h, r);
+    g.arcTo(x, y + h, x, y, r);
+    g.arcTo(x, y, x + w, y, r);
+    g.closePath();
+  }
+  function hex(h) { const n = parseInt(h.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; }
+  function shade(h, amt) {
+    const f = c => Math.max(0, Math.min(255, Math.round(c + c * amt)));
+    const [r, g, b] = hex(h);
+    return `rgb(${f(r)},${f(g)},${f(b)})`;
+  }
+  function mix(a, b, k) {
+    const A = hex(a), B = hex(b);
+    return `rgb(${A.map((v, i) => Math.round(v * (1 - k) + B[i] * k)).join(',')})`;
+  }
+  function mix3(a, b, c, k) { return k < 0.5 ? mix(a, b, k * 2) : mix(b, c, (k - 0.5) * 2); }
+  function seeded(seed) { return () => (seed = (seed * 16807) % 2147483647) / 2147483647; }
+
+  // ---- Kisten-Sprites (einmal vorgezeichnet, dann nur noch kopiert) ----
+  const CRATE_STYLES = [
+    { wood: '#d9944f', dark: '#7f4720', label: null },
+    { wood: '#c98443', dark: '#6f3d18', label: 'FRAGIL' },
+    { wood: '#e3a462', dark: '#8a5126', label: 'arrows' },
+    { wood: '#bf7d40', dark: '#663515', label: null },
+    { wood: '#dc9a58', dark: '#84491f', label: 'nr' },
+    { wood: '#cf8c4c', dark: '#74411b', label: 'arrows' },
+  ];
+  const SPR_PAD = 3, SPR_R = 3;
+  function makeCrateSprite(style, idx) {
+    const rnd = seeded(idx * 977 + 13);
+    const cv = document.createElement('canvas');
+    cv.width = (CRATE_W + SPR_PAD * 2) * SPR_R;
+    cv.height = (CRATE_H + SPR_PAD * 2) * SPR_R;
+    const g = cv.getContext('2d');
+    g.scale(SPR_R, SPR_R);
+    g.translate(SPR_PAD, SPR_PAD);
+    const w = CRATE_W, h = CRATE_H;
+
+    g.save();
+    rr(g, 0, 0, w, h, 4); g.clip();
+    // Bretter mit leicht unterschiedlichem Ton und Maserung
+    const planks = 3, ph = h / planks;
+    for (let i = 0; i < planks; i++) {
+      const gr = g.createLinearGradient(0, i * ph, 0, (i + 1) * ph);
+      const tint = (rnd() - 0.5) * 0.12;
+      gr.addColorStop(0, shade(style.wood, 0.1 + tint));
+      gr.addColorStop(1, shade(style.wood, -0.08 + tint));
+      g.fillStyle = gr;
+      g.fillRect(0, i * ph, w, ph);
+      g.strokeStyle = 'rgba(95,48,15,0.22)';
+      g.lineWidth = 0.6;
+      for (let k = 0; k < 4; k++) {
+        const y0 = i * ph + 2 + rnd() * (ph - 4), ph0 = rnd() * 6;
+        g.beginPath(); g.moveTo(0, y0);
+        for (let x = 0; x <= w; x += 4) g.lineTo(x, y0 + Math.sin(x * 0.15 + ph0) * 0.9);
+        g.stroke();
+      }
+      if (rnd() < 0.6) { // Astloch
+        const kx = 10 + rnd() * (w - 20), ky = i * ph + ph / 2;
+        g.fillStyle = 'rgba(90,45,15,0.35)';
+        g.beginPath(); g.ellipse(kx, ky, 2.4, 1.3, 0, 0, Math.PI * 2); g.fill();
+      }
+      g.fillStyle = 'rgba(50,20,5,0.45)';
+      g.fillRect(0, i * ph - 0.5, w, 1);
+    }
+    // Aufdruck
+    g.save();
+    g.globalAlpha = 0.5;
+    g.fillStyle = '#5b1d12';
+    g.translate(w / 2, h / 2);
+    g.rotate(-0.04);
+    if (style.label === 'FRAGIL') {
+      g.font = `700 10px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText('FRAGIL', -12, -8);
+    } else if (style.label === 'arrows') {
+      for (const ax of [-20, -10]) {
+        g.beginPath(); g.moveTo(ax, -14); g.lineTo(ax - 4, -9); g.lineTo(ax - 1.5, -9); g.lineTo(ax - 1.5, -4);
+        g.lineTo(ax + 1.5, -4); g.lineTo(ax + 1.5, -9); g.lineTo(ax + 4, -9); g.closePath(); g.fill();
+      }
+    } else if (style.label === 'nr') {
+      g.font = `700 9px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText('Nr. ' + (10 + Math.floor(rnd() * 89)), -14, -8);
+    }
+    g.restore();
+    // Rahmen und Diagonalstrebe
+    const f = 5.5;
+    const frame = g.createLinearGradient(0, 0, 0, h);
+    frame.addColorStop(0, shade(style.dark, 0.25));
+    frame.addColorStop(1, shade(style.dark, -0.1));
+    g.save();
+    g.beginPath(); g.rect(f, 4, w - 2 * f, h - 8); g.clip();
+    g.strokeStyle = 'rgba(30,10,0,0.35)'; g.lineWidth = 7;
+    g.beginPath(); g.moveTo(f, h - 3); g.lineTo(w - f, 5); g.stroke();
+    g.strokeStyle = frame; g.lineWidth = 5.5;
+    g.beginPath(); g.moveTo(f, h - 4); g.lineTo(w - f, 4); g.stroke();
+    g.strokeStyle = 'rgba(255,230,190,0.25)'; g.lineWidth = 0.8;
+    g.beginPath(); g.moveTo(f, h - 6.6); g.lineTo(w - f, 1.4); g.stroke();
+    g.restore();
+    g.fillStyle = frame;
+    g.fillRect(0, 0, f, h); g.fillRect(w - f, 0, f, h);
+    g.fillRect(0, 0, w, 4); g.fillRect(0, h - 4, w, 4);
+    g.fillStyle = 'rgba(255,230,190,0.28)';
+    g.fillRect(0, 0, w, 1); g.fillRect(0, 0, 1, h);
+    g.fillStyle = 'rgba(30,10,0,0.3)';
+    g.fillRect(f - 1, 4, 1, h - 8); g.fillRect(w - f, 4, 1, h - 8);
+    // Nägel
+    for (const [nx, ny] of [[2.7, 2.2], [w - 2.7, 2.2], [2.7, h - 2.2], [w - 2.7, h - 2.2], [2.7, h / 2], [w - 2.7, h / 2]]) {
+      g.fillStyle = 'rgba(30,15,5,0.75)'; g.beginPath(); g.arc(nx, ny, 1, 0, Math.PI * 2); g.fill();
+      g.fillStyle = 'rgba(255,240,220,0.5)'; g.beginPath(); g.arc(nx - 0.3, ny - 0.3, 0.4, 0, Math.PI * 2); g.fill();
+    }
+    g.restore();
+    g.strokeStyle = 'rgba(35,12,0,0.7)'; g.lineWidth = 1.1;
+    rr(g, 0.5, 0.5, w - 1, h - 1, 3.6); g.stroke();
+    return cv;
+  }
+  const crateSprites = CRATE_STYLES.map(makeCrateSprite);
+
+  // Wolken-Sprites: weiche Puffs, einmal warm (Abend) und einmal kühl (Nacht)
+  function makeCloud(seed, warm) {
+    const rnd = seeded(seed);
+    const cv = document.createElement('canvas');
+    cv.width = 360; cv.height = 150;
+    const g = cv.getContext('2d');
+    const puffs = 6 + Math.floor(rnd() * 4);
+    for (let i = 0; i < puffs; i++) {
+      const x = 70 + rnd() * 220, y = 80 + (rnd() - 0.5) * 30, r = 28 + rnd() * 34;
+      const gr = g.createRadialGradient(x, y - r * 0.3, r * 0.1, x, y, r);
+      gr.addColorStop(0, warm ? 'rgba(255,240,228,0.95)' : 'rgba(170,165,225,0.8)');
+      gr.addColorStop(0.7, warm ? 'rgba(255,205,190,0.6)' : 'rgba(110,100,180,0.45)');
+      gr.addColorStop(1, 'rgba(255,200,190,0)');
+      g.fillStyle = gr;
+      g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
+    }
+    return cv;
+  }
+  const cloudSprites = [1, 2, 3, 4].map(s => ({ warm: makeCloud(s * 31, true), cool: makeCloud(s * 31, false) }));
+  const clouds = (() => {
+    const rnd = seeded(99), list = [];
+    for (let i = 0; i < 26; i++) list.push({ x: rnd() * (W + 300) - 150, y: -150 - i * 260 - rnd() * 140,
+      spr: i % 4, s: 0.5 + rnd() * 0.6, v: (rnd() * 8 + 4) * (rnd() < 0.5 ? -1 : 1) });
+    return list;
+  })();
+
+  // Skyline: zwei Ebenen Häuser mit Fenstern
+  function makeSkyline(seed, count, minH, maxH) {
+    const rnd = seeded(seed), list = [];
+    let x = -160;
+    while (x < W + 160) {
+      const w = 26 + rnd() * 46, h = minH + rnd() * (maxH - minH);
+      const win = [];
+      for (let wy = 8; wy < h - 6; wy += 11) for (let wx = 5; wx < w - 6; wx += 9)
+        if (rnd() < 0.35) win.push([wx, wy, rnd()]);
+      list.push({ x, w, h, win, roof: rnd() < 0.25 ? (rnd() < 0.5 ? 'antenna' : 'tank') : null });
+      x += w + 2 + rnd() * 6;
+    }
+    return list;
+  }
+  const skylineFar = makeSkyline(7, 0, 60, 170);
+  const skylineNear = makeSkyline(23, 0, 40, 120);
+
+  const stars = (() => {
+    const rnd = seeded(5), list = [];
+    for (let i = 0; i < 140; i++) list.push({ x: rnd() * (W + 200) - 100, y: rnd() * 3000 - 2600, r: rnd() * 1.4 + 0.3, p: rnd() * 6 });
+    return list;
+  })();
+
   // ---- Spielzustand ----
   let engine, platform, crates, hanging, state, score, perfectStreak, t, camY, camTarget,
-      shake, particles, popups, nextCrateAt, lastLanded, overAt, newBest;
-
-  const COLORS = ['#e8a15a', '#d98b4a', '#f0b56c', '#c97c3f', '#e99a63'];
+      shake, particles, popups, rings, puffs, flash, nextCrateAt, lastLanded, overAt, newBest, newBestH,
+      nextStyle, crateCounter, lastHeight;
 
   function reset() {
     engine = Engine.create();
@@ -88,13 +266,19 @@
     score = 0;
     perfectStreak = 0;
     t = 0;
-    camY = camTarget = -H + 170;
+    camY = camTarget = CAM_START;
     shake = 0;
     particles = [];
     popups = [];
+    rings = [];
+    puffs = [];
+    flash = 0;
     nextCrateAt = 0;
     lastLanded = null;
-    newBest = false;
+    newBest = newBestH = false;
+    crateCounter = 0;
+    nextStyle = 0;
+    lastHeight = 0;
   }
 
   // ---- Kran ----
@@ -116,10 +300,13 @@
     });
     Body.setVelocity(c, { x: 0, y: 2 });   // fällt senkrecht, so wie die Hilfslinie zeigt
     c.landed = false;
-    c.color = COLORS[(score + crates.length) % COLORS.length];
+    c.style = nextStyle;
+    c.squash = 0;
     c.bornAt = t;
     crates.push(c);
     Composite.add(engine.world, c);
+    crateCounter++;
+    nextStyle = (crateCounter * 7 + (crateCounter >> 1)) % CRATE_STYLES.length;
     hanging = false;
     sfx.drop();
   }
@@ -135,11 +322,12 @@
   function land(c, below, pair) {
     if (state !== 'play') return;
     c.landed = true;
+    c.squash = 1;
     const ref = lastLanded || platform;
     const dx = Math.abs(c.position.x - ref.position.x);
     const perfect = dx < PERFECT_TOL && below === ref;
     score += 1;
-    const contact = pair.collision.supports[0] || c.position;
+    const by = c.position.y + CRATE_H / 2;
     if (perfect) {
       perfectStreak++;
       score += Math.min(perfectStreak, 5);  // Combo-Bonus, gedeckelt
@@ -152,16 +340,21 @@
         Body.setAngularVelocity(o, o.angularVelocity * 0.3);
         Body.setVelocity(o, { x: o.velocity.x * 0.3, y: o.velocity.y });
       }
-      popups.push({ x: c.position.x, y: c.position.y - 40, text: perfectStreak > 1 ? `Perfekt x${perfectStreak}!` : 'Perfekt!', life: 1, color: '#ffe066' });
+      popups.push({ x: c.position.x, y: c.position.y - 46, text: perfectStreak > 1 ? `Perfekt x${perfectStreak}` : 'Perfekt!', life: 1, big: true });
       sfx.perfect(perfectStreak);
-      burst(contact.x, contact.y, 22, '#ffe066');
+      rings.push({ x: c.position.x, y: c.position.y, r: 20, life: 1 });
+      if (perfectStreak > 1) rings.push({ x: c.position.x, y: c.position.y, r: 8, life: 1.25 });
+      sparkle(c.position.x, by, 18 + perfectStreak * 4);
+      flash = 0.35;
       shake = 7;
     } else {
       perfectStreak = 0;
       sfx.klonk();
-      burst(contact.x, contact.y, 10, '#d9c7a7');
+      chips(c.position.x, by, 8);
       shake = 4;
     }
+    dust(c.position.x - CRATE_W / 2, by, -1);
+    dust(c.position.x + CRATE_W / 2, by, 1);
     lastLanded = c;
     nextCrateAt = t + 0.35;
     freezeOld();
@@ -175,10 +368,24 @@
     if (old.position.y < 60) Body.setStatic(old, true);
   }
 
-  function burst(x, y, n, color) {
+  function dust(x, y, dir) {
+    for (let i = 0; i < 5; i++)
+      puffs.push({ x: x + dir * Math.random() * 6, y: y - Math.random() * 4, vx: dir * (0.6 + Math.random() * 1.4),
+        vy: -0.2 - Math.random() * 0.5, r: 5 + Math.random() * 5, life: 1 });
+  }
+  function chips(x, y, n) {
     for (let i = 0; i < n; i++) {
-      const a = Math.random() * Math.PI * 2, s = 1 + Math.random() * 3;
-      particles.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 1.5, life: 1, color, size: 2 + Math.random() * 3 });
+      const a = -Math.PI * (0.15 + Math.random() * 0.7), s = 1.5 + Math.random() * 2.5;
+      particles.push({ x: x + (Math.random() - 0.5) * CRATE_W, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s,
+        life: 1, kind: 'chip', color: Math.random() < 0.5 ? '#c98443' : '#8a5126', size: 2 + Math.random() * 2.5,
+        rot: Math.random() * 6, vr: (Math.random() - 0.5) * 0.4 });
+    }
+  }
+  function sparkle(x, y, n) {
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2, s = 1.5 + Math.random() * 3.5;
+      particles.push({ x, y: y - CRATE_H / 2, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 1.2, life: 1, kind: 'star',
+        color: Math.random() < 0.7 ? '#ffe27a' : '#ffffff', size: 3 + Math.random() * 4, rot: Math.random() * 6, vr: 0.15 });
     }
   }
 
@@ -191,7 +398,8 @@
   function gameOver() {
     state = 'over';
     overAt = performance.now();
-    if (score > best) { best = score; saveBest(best); newBest = true; }
+    if (score > best) { best = score; saveNum('wackelturm-best', best); newBest = true; }
+    if (lastHeight > bestHeight) { bestHeight = lastHeight; saveNum('wackelturm-best-h', bestHeight); newBestH = true; }
     sfx.over();
     shake = 14;
   }
@@ -225,206 +433,472 @@
       }
       // fallende Kiste, die nie aufkommt (sollte selten passieren)
       const cur = crates[crates.length - 1];
-      if (!hanging && cur && !cur.landed && t - cur.bornAt > 4) gameOver();
+      if (state === 'play' && !hanging && cur && !cur.landed && t - cur.bornAt > 4) gameOver();
+      lastHeight = Math.max(0, -towerTop() / PX_PER_M);
     }
 
-    camTarget = Math.min(-H + 170, towerTop() - 480);
+    camTarget = Math.min(CAM_START, towerTop() - 480);
     camY += (camTarget - camY) * 0.06;
 
-    for (const p of particles) { p.x += p.vx; p.y += p.vy; p.vy += 0.15; p.life -= 0.03; }
+    for (const c of crates) c.squash *= 0.82;
+    for (const p of particles) {
+      p.x += p.vx; p.y += p.vy; p.vy += p.kind === 'star' ? 0.06 : 0.22; p.vx *= 0.98;
+      p.rot += p.vr; p.life -= p.kind === 'star' ? 0.022 : 0.028;
+    }
     particles = particles.filter(p => p.life > 0);
-    for (const p of popups) { p.y -= 0.6; p.life -= 0.015; }
+    for (const p of puffs) { p.x += p.vx; p.y += p.vy; p.vx *= 0.95; p.r += 0.35; p.life -= 0.03; }
+    puffs = puffs.filter(p => p.life > 0);
+    for (const r of rings) { r.r += 3.2; r.life -= 0.035; }
+    rings = rings.filter(r => r.life > 0);
+    for (const p of popups) { p.y -= 0.7; p.life -= 0.014; }
     popups = popups.filter(p => p.life > 0);
+    for (const c of clouds) { c.x += c.v * dt; if (c.x > W + 200) c.x = -200; if (c.x < -200) c.x = W + 200; }
     shake *= 0.88;
+    flash *= 0.88;
   }
 
   // ---- Zeichnen ----
-  function drawBody(b, color) {
-    const v = b.vertices;
-    ctx.beginPath();
-    ctx.moveTo(v[0].x, v[0].y);
-    for (let i = 1; i < v.length; i++) ctx.lineTo(v[i].x, v[i].y);
-    ctx.closePath();
-    ctx.fillStyle = color;
-    ctx.fill();
+  // k: 0 = Abendsonne am Boden, 1 = tiefe Nacht in großer Höhe
+  function altitude() { return Math.min(1, Math.max(0, (CAM_START - camY) / 2600)); }
+
+  function drawSky(k, rise) {
+    // Himmel im ganzen Fenster (auch Ränder bei anderem Seitenverhältnis)
+    const g = ctx.createLinearGradient(0, 0, 0, canvas.height);
+    g.addColorStop(0, mix3('#ff8a6b', '#6d4c9e', '#0d0a24', k));
+    g.addColorStop(0.55, mix3('#ffb27a', '#b4689a', '#1c1640', k));
+    g.addColorStop(1, mix3('#ffe0a8', '#f29a7c', '#35265e', k));
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
   }
 
-  function drawCrate(x, y, angle, color, frozen) {
+  function drawBackdrop(k, rise, time) {
+    // Sterne
+    if (k > 0.05) {
+      for (const s of stars) {
+        const y = s.y + rise * 0.08;
+        if (y < -40 || y > H + 40) continue;
+        const tw = 0.55 + 0.45 * Math.sin(time * 2 + s.p);
+        ctx.globalAlpha = Math.min(1, (k - 0.05) * 1.6) * tw;
+        ctx.fillStyle = '#fff6e0';
+        ctx.beginPath(); ctx.arc(s.x, y, s.r, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+    // Mond
+    if (k > 0.35) {
+      const a = Math.min(1, (k - 0.35) * 2.5);
+      const mx = W * 0.24, my = 150;
+      const gl = ctx.createRadialGradient(mx, my, 10, mx, my, 90);
+      gl.addColorStop(0, `rgba(230,225,255,${0.35 * a})`); gl.addColorStop(1, 'rgba(230,225,255,0)');
+      ctx.fillStyle = gl; ctx.beginPath(); ctx.arc(mx, my, 90, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = a;
+      ctx.fillStyle = '#f4f0ff'; ctx.beginPath(); ctx.arc(mx, my, 22, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = 'rgba(180,170,220,0.5)';
+      for (const [cx, cy, cr] of [[-6, -5, 4], [7, 4, 3], [-2, 9, 2.4]]) { ctx.beginPath(); ctx.arc(mx + cx, my + cy, cr, 0, Math.PI * 2); ctx.fill(); }
+      ctx.globalAlpha = 1;
+    }
+    // Sonne, die beim Klettern hinter dem Horizont versinkt
+    const sunY = 470 + rise * 0.22;
+    if (sunY < H + 120) {
+      const sx = W * 0.7;
+      const gl = ctx.createRadialGradient(sx, sunY, 20, sx, sunY, 200);
+      gl.addColorStop(0, 'rgba(255,236,170,0.75)'); gl.addColorStop(0.35, 'rgba(255,170,110,0.3)'); gl.addColorStop(1, 'rgba(255,150,100,0)');
+      ctx.fillStyle = gl; ctx.beginPath(); ctx.arc(sx, sunY, 200, 0, Math.PI * 2); ctx.fill();
+      const sg = ctx.createLinearGradient(0, sunY - 55, 0, sunY + 55);
+      sg.addColorStop(0, '#fff3c4'); sg.addColorStop(1, '#ff9d5c');
+      ctx.fillStyle = sg; ctx.beginPath(); ctx.arc(sx, sunY, 55, 0, Math.PI * 2); ctx.fill();
+      // Streifen wie bei einer tiefstehenden Sonne
+      if (k < 0.25) {
+        ctx.globalAlpha = 1 - k * 4;
+        ctx.fillStyle = '#ffb27a';
+        for (let i = 0; i < 4; i++) ctx.fillRect(sx - 60, sunY + 14 + i * 11, 120, 2 + i * 1.3);
+        ctx.globalAlpha = 1;
+      }
+    }
+    // ferne Skyline
+    drawSkyline(skylineFar, 640 + rise * 0.3, mix3('#c77a86', '#6b4775', '#1d1638', k), k, 0.5);
+    // Wolken
+    for (const c of clouds) {
+      const sy = c.y - camY * 0.55 + 150;
+      if (sy < -120 || sy > H + 60) continue;
+      const spr = cloudSprites[c.spr];
+      const w = 360 * c.s, h = 150 * c.s;
+      ctx.globalAlpha = (1 - k) * 0.9; ctx.drawImage(spr.warm, c.x - w / 2, sy - h / 2, w, h);
+      ctx.globalAlpha = k * 0.7; ctx.drawImage(spr.cool, c.x - w / 2, sy - h / 2, w, h);
+    }
+    ctx.globalAlpha = 1;
+    // nahe Skyline
+    drawSkyline(skylineNear, 700 + rise * 0.6, mix3('#7a4a6e', '#3f2a55', '#120d28', k), k, 1);
+  }
+
+  function drawSkyline(list, baseY, color, k, lit) {
+    if (baseY - 200 > H) return;
+    ctx.fillStyle = color;
+    for (const b of list) {
+      ctx.fillRect(b.x, baseY - b.h, b.w, b.h);
+      if (b.roof === 'antenna') { ctx.fillRect(b.x + b.w / 2 - 1, baseY - b.h - 16, 2, 16); }
+      if (b.roof === 'tank') { ctx.fillRect(b.x + 6, baseY - b.h - 9, 12, 9); }
+    }
+    ctx.fillRect(-200, baseY - 1, W + 400, 400);
+    // Fenster leuchten mit zunehmender Dunkelheit
+    const on = 0.15 + k * 0.85;
+    for (const b of list) for (const [wx, wy, r] of b.win) {
+      if (r > on) continue;
+      ctx.fillStyle = r < 0.15 ? `rgba(255,214,140,${0.35 + 0.5 * lit})` : `rgba(255,200,120,${(0.25 + 0.4 * lit) * k})`;
+      ctx.fillRect(b.x + wx, baseY - b.h + wy, 4, 5);
+    }
+    // Warnlicht auf Antennen
+    if (k > 0.2) for (const b of list) if (b.roof === 'antenna' && Math.sin(t * 3 + b.x) > 0.3) {
+      ctx.fillStyle = '#ff4d5e'; ctx.beginPath(); ctx.arc(b.x + b.w / 2, baseY - b.h - 16, 1.8, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+
+  function drawGround(k) {
+    // Straße / Baustelle unter der Plattform
+    const g = ctx.createLinearGradient(0, 90, 0, 260);
+    g.addColorStop(0, mix('#5a3d63', '#1b1433', k)); g.addColorStop(1, mix('#2c1d3d', '#0b0818', k));
+    ctx.fillStyle = g;
+    ctx.fillRect(-200, 104, W + 400, 1200);
+    ctx.fillStyle = mix('#7a5a7e', '#2c2348', k);
+    ctx.fillRect(-200, 100, W + 400, 6);
+    // Bauzaun links und rechts
+    ctx.fillStyle = mix('#3b2a4b', '#120d24', k);
+    for (let x = -10; x < W + 20; x += 18) if (Math.abs(x - W / 2) > 110) ctx.fillRect(x, 70, 3, 32);
+    ctx.fillRect(-20, 74, W / 2 - 90, 3); ctx.fillRect(W / 2 + 110, 74, W, 3);
+    ctx.fillRect(-20, 88, W / 2 - 90, 3); ctx.fillRect(W / 2 + 110, 88, W, 3);
+  }
+
+  function drawPlatform(k) {
+    const x = W / 2 - PLATFORM_W / 2;
+    // Stütze
+    const pg = ctx.createLinearGradient(W / 2 - 16, 0, W / 2 + 16, 0);
+    pg.addColorStop(0, '#3e4766'); pg.addColorStop(0.5, '#5e6a92'); pg.addColorStop(1, '#333b57');
+    ctx.fillStyle = pg; ctx.fillRect(W / 2 - 16, 40, 32, 64);
+    ctx.strokeStyle = 'rgba(20,20,40,0.5)'; ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    for (let y = 44; y < 100; y += 14) { ctx.moveTo(W / 2 - 16, y); ctx.lineTo(W / 2 + 16, y + 14); ctx.moveTo(W / 2 + 16, y); ctx.lineTo(W / 2 - 16, y + 14); }
+    ctx.stroke();
+    // Träger
+    const bg = ctx.createLinearGradient(0, 0, 0, 40);
+    bg.addColorStop(0, '#8b97bd'); bg.addColorStop(0.2, '#6a76a0'); bg.addColorStop(1, '#3c4566');
+    ctx.fillStyle = bg; rr(ctx, x, 0, PLATFORM_W, 40, 3); ctx.fill();
+    // Warnstreifen
+    ctx.save();
+    rr(ctx, x + 4, 14, PLATFORM_W - 8, 14, 2); ctx.clip();
+    ctx.fillStyle = '#ffc93c'; ctx.fillRect(x, 14, PLATFORM_W, 14);
+    ctx.fillStyle = '#2a2238';
+    for (let sx = x - 20; sx < x + PLATFORM_W + 20; sx += 16) {
+      ctx.beginPath(); ctx.moveTo(sx, 28); ctx.lineTo(sx + 8, 28); ctx.lineTo(sx + 22, 14); ctx.lineTo(sx + 14, 14); ctx.fill();
+    }
+    ctx.restore();
+    ctx.fillStyle = 'rgba(255,255,255,0.45)'; ctx.fillRect(x + 2, 1, PLATFORM_W - 4, 2);
+    ctx.fillStyle = 'rgba(20,20,40,0.55)';
+    for (let rx = x + 10; rx < x + PLATFORM_W; rx += 25) { ctx.beginPath(); ctx.arc(rx, 34, 1.6, 0, Math.PI * 2); ctx.fill(); }
+    if (k > 0) { ctx.fillStyle = `rgba(10,5,30,${k * 0.35})`; rr(ctx, x, 0, PLATFORM_W, 40, 3); ctx.fill(); }
+  }
+
+  function drawRuler(k) {
+    // Höhenmarken am linken Rand (1 Kiste = 1 m)
+    const top = camY - 20, bottom = camY + H + 20;
+    ctx.font = `600 11px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    for (let m = 0; m < 400; m++) {
+      const y = -m * PX_PER_M;
+      if (y > bottom) continue;
+      if (y < top) break;
+      const major = m % 5 === 0;
+      ctx.fillStyle = `rgba(255,255,255,${major ? 0.55 : 0.25})`;
+      ctx.fillRect(0, y - 0.75, major ? 16 : 8, 1.5);
+      if (major && m > 0) ctx.fillText(`${m} m`, 20, y);
+    }
+    // Rekordhöhe
+    if (bestHeight > 0.5) {
+      const y = -bestHeight * PX_PER_M;
+      if (y > top && y < bottom) {
+        ctx.strokeStyle = 'rgba(255,215,90,0.65)'; ctx.setLineDash([8, 7]); ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(40, y); ctx.lineTo(W, y); ctx.stroke(); ctx.setLineDash([]);
+        ctx.textAlign = 'right'; ctx.fillStyle = 'rgba(255,215,90,0.9)';
+        ctx.font = `700 12px ${FONT}`;
+        ctx.fillText('REKORD', W - 8, y - 9);
+      }
+    }
+  }
+
+  function drawCrateAt(x, y, angle, styleIdx, squash, tint) {
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(angle);
-    const w = CRATE_W, h = CRATE_H;
-    ctx.fillStyle = frozen ? shade(color, -0.18) : color;
-    roundRect(-w / 2, -h / 2, w, h, 4); ctx.fill();
-    ctx.strokeStyle = 'rgba(70,35,10,0.55)';
-    ctx.lineWidth = 3;
-    roundRect(-w / 2 + 1.5, -h / 2 + 1.5, w - 3, h - 3, 3); ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(-w / 2 + 6, -h / 2 + 6); ctx.lineTo(w / 2 - 6, h / 2 - 6);
-    ctx.moveTo(-w / 2 + 6, h / 2 - 6); ctx.lineTo(w / 2 - 6, -h / 2 + 6);
-    ctx.lineWidth = 2.5; ctx.stroke();
+    if (squash > 0.01) ctx.scale(1 + squash * 0.1, 1 - squash * 0.12);
+    const s = crateSprites[styleIdx];
+    ctx.drawImage(s, -CRATE_W / 2 - SPR_PAD, -CRATE_H / 2 - SPR_PAD, CRATE_W + SPR_PAD * 2, CRATE_H + SPR_PAD * 2);
+    if (tint > 0.01) { ctx.fillStyle = `rgba(22,14,52,${tint})`; rr(ctx, -CRATE_W / 2, -CRATE_H / 2, CRATE_W, CRATE_H, 4); ctx.fill(); }
     ctx.restore();
   }
 
-  function roundRect(x, y, w, h, r) {
+  function drawShadow(x, y, angle) {
+    ctx.save();
+    ctx.translate(x + 5, y + 5);
+    ctx.rotate(angle);
+    ctx.fillStyle = 'rgba(25,8,40,0.22)';
+    rr(ctx, -CRATE_W / 2, -CRATE_H / 2, CRATE_W, CRATE_H, 5); ctx.fill();
+    ctx.restore();
+  }
+
+  function drawCrane(hx, hy, off, showCrate, styleIdx, k, time) {
+    const railY = hy - 34;
+    // Fachwerk-Ausleger
+    const steel = mix('#2f2650', '#1a1535', k), light = mix('#5a4b8c', '#3b3270', k);
+    ctx.fillStyle = steel;
+    ctx.fillRect(-30, railY - 22, W + 60, 5);
+    ctx.fillRect(-30, railY - 2, W + 60, 6);
+    ctx.fillStyle = light;
+    ctx.fillRect(-30, railY - 22, W + 60, 1.5);
+    ctx.fillRect(-30, railY - 2, W + 60, 1.5);
+    ctx.strokeStyle = steel; ctx.lineWidth = 3;
     ctx.beginPath();
-    ctx.moveTo(x + r, y);
-    ctx.arcTo(x + w, y, x + w, y + h, r);
-    ctx.arcTo(x + w, y + h, x, y + h, r);
-    ctx.arcTo(x, y + h, x, y, r);
-    ctx.arcTo(x, y, x + w, y, r);
-    ctx.closePath();
+    for (let x = -30; x < W + 40; x += 26) { ctx.moveTo(x, railY - 18); ctx.lineTo(x + 13, railY); ctx.lineTo(x + 26, railY - 18); }
+    ctx.stroke();
+    // Laufkatze
+    ctx.fillStyle = '#2a2238';
+    for (const wx of [-11, 11]) { ctx.beginPath(); ctx.arc(hx + wx, railY + 5, 4.5, 0, Math.PI * 2); ctx.fill(); }
+    const tg = ctx.createLinearGradient(0, railY + 6, 0, railY + 26);
+    tg.addColorStop(0, '#ffd96a'); tg.addColorStop(1, '#e9a92a');
+    ctx.fillStyle = tg; rr(ctx, hx - 22, railY + 6, 44, 20, 4); ctx.fill();
+    ctx.fillStyle = 'rgba(60,35,10,0.35)'; ctx.fillRect(hx - 22, railY + 22, 44, 4);
+    ctx.fillStyle = '#2a2238'; rr(ctx, hx - 12, railY + 10, 24, 7, 2); ctx.fill();
+    // Blinklicht
+    if (Math.sin(time * 5) > 0) {
+      const lg = ctx.createRadialGradient(hx + 16, railY + 10, 0, hx + 16, railY + 10, 10);
+      lg.addColorStop(0, 'rgba(255,90,80,0.9)'); lg.addColorStop(1, 'rgba(255,90,80,0)');
+      ctx.fillStyle = lg; ctx.beginPath(); ctx.arc(hx + 16, railY + 10, 10, 0, Math.PI * 2); ctx.fill();
+    }
+    // Seil und Haken
+    const blockX = hx + off * 0.85, blockY = hy + ROPE - 16;
+    ctx.strokeStyle = '#2a2238'; ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.moveTo(hx - 3, railY + 26); ctx.lineTo(blockX - 3, blockY);
+    ctx.moveTo(hx + 3, railY + 26); ctx.lineTo(blockX + 3, blockY); ctx.stroke();
+    ctx.save();
+    ctx.translate(blockX, blockY);
+    ctx.fillStyle = '#ffc93c'; rr(ctx, -9, -2, 18, 12, 3); ctx.fill();
+    ctx.fillStyle = '#2a2238'; ctx.fillRect(-9, 3, 18, 3);
+    ctx.restore();
+    const cx = hx + off, cy = hy + ROPE + CRATE_H / 2;
+    if (showCrate) {
+      const ang = Math.atan2(off, ROPE) * -0.5;
+      // Gurte vom Haken zu den Ecken
+      ctx.strokeStyle = 'rgba(42,34,56,0.9)'; ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(blockX, blockY + 10); ctx.lineTo(cx - CRATE_W * 0.38, cy - CRATE_H / 2 + 1);
+      ctx.moveTo(blockX, blockY + 10); ctx.lineTo(cx + CRATE_W * 0.38, cy - CRATE_H / 2 + 1);
+      ctx.stroke();
+      drawCrateAt(cx, cy, ang, styleIdx, 0, k * 0.3);
+    } else {
+      ctx.strokeStyle = '#2a2238'; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.arc(blockX, blockY + 15, 5, 0, Math.PI); ctx.stroke();
+    }
+    return { cx, cy };
   }
 
-  function shade(hex, amt) {
-    const n = parseInt(hex.slice(1), 16);
-    const f = c => Math.max(0, Math.min(255, Math.round(c + c * amt)));
-    return `rgb(${f(n >> 16)},${f((n >> 8) & 255)},${f(n & 255)})`;
+  function drawStar(x, y, r, rot) {
+    ctx.save(); ctx.translate(x, y); ctx.rotate(rot);
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) { const rad = i % 2 ? r * 0.35 : r; const a = i * Math.PI / 4; ctx.lineTo(Math.cos(a) * rad, Math.sin(a) * rad); }
+    ctx.closePath(); ctx.fill(); ctx.restore();
   }
 
-  // Sterne für den Hintergrund, die bei großer Höhe sichtbar werden
-  const stars = Array.from({ length: 90 }, () => ({ x: Math.random() * W, y: -Math.random() * 6000 - 200, r: Math.random() * 1.6 + 0.4 }));
+  function outlinedText(text, x, y, size, fill, weight = 700, outline = 'rgba(38,18,58,0.85)', ow = 0.16) {
+    ctx.font = `${weight} ${size}px ${FONT}`;
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = size * ow; ctx.strokeStyle = outline;
+    ctx.strokeText(text, x, y + size * 0.06);
+    ctx.strokeText(text, x, y);
+    ctx.fillStyle = fill; ctx.fillText(text, x, y);
+  }
+
+  // Schriftzug, dessen Buchstaben einzeln wackeln
+  function wobbleText(text, x, y, size, time, fillTop, fillBottom) {
+    ctx.font = `700 ${size}px ${FONT}`;
+    const widths = [...text].map(ch => ctx.measureText(ch).width);
+    const total = widths.reduce((a, b) => a + b, 0);
+    let cx = x - total / 2;
+    [...text].forEach((ch, i) => {
+      const w = widths[i];
+      const a = Math.sin(time * 3 + i * 0.7) * 0.07;
+      const dy = Math.sin(time * 3 + i * 0.7) * size * 0.05;
+      ctx.save();
+      ctx.translate(cx + w / 2, y + dy);
+      ctx.rotate(a);
+      ctx.textAlign = 'center';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = size * 0.2; ctx.strokeStyle = '#3a1d4a';
+      ctx.strokeText(ch, 0, size * 0.08);
+      ctx.strokeText(ch, 0, 0);
+      const g = ctx.createLinearGradient(0, -size * 0.7, 0, size * 0.1);
+      g.addColorStop(0, fillTop); g.addColorStop(1, fillBottom);
+      ctx.fillStyle = g; ctx.fillText(ch, 0, 0);
+      ctx.restore();
+      cx += w;
+    });
+  }
+
+  function pill(x, y, w, h, fill, text, textColor, size) {
+    ctx.fillStyle = fill; rr(ctx, x - w / 2, y - h / 2, w, h, h / 2); ctx.fill();
+    ctx.font = `700 ${size}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = textColor; ctx.fillText(text, x, y + 1);
+    ctx.textBaseline = 'alphabetic';
+  }
 
   function draw() {
+    const now = performance.now() / 1000;
+    const k = altitude();
+    const rise = CAM_START - camY;   // wie weit die Kamera schon nach oben gefahren ist
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    // Himmel: wird mit der Höhe dunkler
-    const height = Math.max(0, -camY - H + 170);
-    const k = Math.min(1, height / 2500);
-    const g = ctx.createLinearGradient(0, 0, 0, canvas.height);
-    g.addColorStop(0, mix('#ff9e6d', '#120d26', k));
-    g.addColorStop(1, mix('#ffd6a0', '#2b1f4f', k));
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    drawSky(k, rise);
 
     const sx = (Math.random() - 0.5) * shake, sy = (Math.random() - 0.5) * shake;
     ctx.setTransform(dpr * scale, 0, 0, dpr * scale, dpr * (offX + sx * scale), dpr * (offY + sy * scale));
     ctx.save();
-    ctx.beginPath(); ctx.rect(-offX / scale, -offY / scale, innerWidth / scale, innerHeight / scale); ctx.clip();
+    const vx0 = -offX / scale, vy0 = -offY / scale, vw = innerWidth / scale, vh = innerHeight / scale;
+    ctx.beginPath(); ctx.rect(vx0, vy0, vw, vh); ctx.clip();
 
+    drawBackdrop(k, rise, now);
+
+    // ---- Spielwelt ----
     ctx.save();
     ctx.translate(0, -camY);
+    drawGround(k);
+    drawRuler(k);
+    drawPlatform(k);
 
-    // Sterne
-    ctx.fillStyle = `rgba(255,255,255,${0.2 + 0.6 * k})`;
-    for (const s of stars) {
-      const y = s.y + (camY - (-H + 170)) * 0.6;   // Parallaxe
-      ctx.beginPath(); ctx.arc(s.x, y, s.r, 0, Math.PI * 2); ctx.fill();
+    if (crates) {
+      for (const c of crates) drawShadow(c.position.x, c.position.y, c.angle);
+      for (const c of crates) drawCrateAt(c.position.x, c.position.y, c.angle, c.style, c.squash, (c.isStatic ? 0.12 : 0) + k * 0.3);
     }
 
-    // Hügel und Boden
-    ctx.fillStyle = '#6b4a7a';
-    ctx.beginPath(); ctx.moveTo(-200, 120);
-    for (let x = -200; x <= W + 200; x += 40) ctx.lineTo(x, 70 + Math.sin(x * 0.02) * 22);
-    ctx.lineTo(W + 200, 2000); ctx.lineTo(-200, 2000); ctx.fill();
-    ctx.fillStyle = '#4a3260';
-    ctx.fillRect(-200, 110, W + 400, 2000);
-
-    // Plattform
-    if (platform) {
-      drawBody(platform, '#5b6b8c');
-      ctx.fillStyle = '#7d8db0';
-      ctx.fillRect(platform.bounds.min.x, platform.bounds.min.y, PLATFORM_W, 6);
-      ctx.fillStyle = '#3c4560';
-      ctx.fillRect(W / 2 - 12, 40, 24, 80);
+    // Staubwölkchen
+    for (const p of puffs) {
+      ctx.globalAlpha = Math.max(0, p.life) * 0.55;
+      ctx.fillStyle = mix('#fff1dc', '#9d93c9', k);
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
     }
-
-    // Kisten
-    if (crates) for (const c of crates) drawCrate(c.position.x, c.position.y, c.angle, c.color, c.isStatic);
+    ctx.globalAlpha = 1;
 
     // Kran
     if (state === 'play' || state === 'title') {
-      const time = state === 'title' ? performance.now() / 1000 : t;
+      const time = state === 'title' ? now : t;
       const hx = state === 'title' ? W / 2 + Math.sin(time * 1.5) * 115 : hookX(time);
-      const hy = state === 'title' ? (-H + 170) + 175 : hookY();
-      // Schiene
-      ctx.fillStyle = '#2d2445';
-      ctx.fillRect(-20, hy - 34, W + 40, 10);
-      // Laufkatze
-      ctx.fillStyle = '#ffcf5c';
-      roundRect(hx - 18, hy - 40, 36, 20, 4); ctx.fill();
-      const off = state === 'title' ? 0 : crateOffset(time);
-      const cx = hx + off, cy = hy + ROPE + CRATE_H / 2;
-      ctx.strokeStyle = '#2d2445'; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.moveTo(hx, hy - 20); ctx.lineTo(cx, cy - CRATE_H / 2); ctx.stroke();
-      if (state === 'title' || hanging) {
-        const ang = Math.atan2(off, ROPE) * -0.5;
-        drawCrate(cx, cy, ang, COLORS[score ? score % COLORS.length : 0], false);
-      } else {
-        ctx.fillStyle = '#2d2445';
-        ctx.beginPath(); ctx.arc(cx, hy + ROPE, 5, 0, Math.PI * 2); ctx.fill();
-      }
-      // Hilfslinie nach unten, sehr dezent
+      const hy = state === 'title' ? CAM_START + 175 : hookY();
+      const off = state === 'title' ? Math.sin(time * 2.2) * 6 : crateOffset(time);
+      const showCrate = state === 'title' || hanging;
+      const { cx, cy } = drawCrane(hx, hy, off, showCrate, nextStyle || 0, k, now);
+      // Zielhilfe: Lichtstrahl nach unten
       if (state === 'play' && hanging) {
-        ctx.strokeStyle = 'rgba(255,255,255,0.12)'; ctx.setLineDash([4, 8]);
-        ctx.beginPath(); ctx.moveTo(cx, cy + CRATE_H / 2); ctx.lineTo(cx, cy + 600); ctx.stroke();
+        const lg = ctx.createLinearGradient(0, cy + CRATE_H / 2, 0, cy + 420);
+        lg.addColorStop(0, 'rgba(255,240,200,0.16)'); lg.addColorStop(1, 'rgba(255,240,200,0)');
+        ctx.fillStyle = lg;
+        ctx.beginPath();
+        ctx.moveTo(cx - CRATE_W / 2 + 4, cy + CRATE_H / 2); ctx.lineTo(cx + CRATE_W / 2 - 4, cy + CRATE_H / 2);
+        ctx.lineTo(cx + CRATE_W / 2 + 6, cy + 420); ctx.lineTo(cx - CRATE_W / 2 - 6, cy + 420);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255,255,255,0.22)'; ctx.setLineDash([4, 8]); ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.moveTo(cx, cy + CRATE_H / 2 + 4); ctx.lineTo(cx, cy + 420); ctx.stroke();
         ctx.setLineDash([]);
       }
     }
+
+    // Ringe (Perfekt)
+    for (const r of rings) {
+      ctx.globalAlpha = Math.max(0, Math.min(1, r.life));
+      ctx.strokeStyle = '#ffe27a'; ctx.lineWidth = 5 * r.life;
+      ctx.beginPath(); ctx.ellipse(r.x, r.y, r.r * 1.4, r.r * 0.8, 0, 0, Math.PI * 2); ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
 
     // Partikel
     for (const p of particles) {
       ctx.globalAlpha = Math.max(0, p.life);
       ctx.fillStyle = p.color;
-      ctx.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
+      if (p.kind === 'star') drawStar(p.x, p.y, p.size * (0.5 + p.life * 0.5), p.rot);
+      else { ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot); ctx.fillRect(-p.size, -p.size / 3, p.size * 2, p.size * 0.7); ctx.restore(); }
     }
     ctx.globalAlpha = 1;
 
     // Popups
     ctx.textAlign = 'center';
     for (const p of popups) {
-      ctx.globalAlpha = Math.max(0, p.life);
-      ctx.font = 'bold 24px system-ui, sans-serif';
-      ctx.lineWidth = 5; ctx.strokeStyle = 'rgba(40,20,60,0.8)';
-      ctx.strokeText(p.text, p.x, p.y);
-      ctx.fillStyle = p.color; ctx.fillText(p.text, p.x, p.y);
+      const a = Math.max(0, Math.min(1, p.life * 1.5));
+      const pop = 1 + Math.max(0, p.life - 0.85) * 3;
+      ctx.globalAlpha = a;
+      ctx.save(); ctx.translate(p.x, p.y); ctx.scale(pop, pop);
+      outlinedText(p.text, 0, 0, 26, '#ffe27a');
+      ctx.restore();
     }
     ctx.globalAlpha = 1;
     ctx.restore();
+
+    // Vignette und Blitz
+    const vg = ctx.createRadialGradient(W / 2, H * 0.45, H * 0.35, W / 2, H * 0.5, H * 0.85);
+    vg.addColorStop(0, 'rgba(15,5,30,0)'); vg.addColorStop(1, `rgba(15,5,30,${0.35 + k * 0.15})`);
+    ctx.fillStyle = vg; ctx.fillRect(vx0, vy0, vw, vh);
+    if (flash > 0.01) { ctx.fillStyle = `rgba(255,240,190,${flash * 0.5})`; ctx.fillRect(vx0, vy0, vw, vh); }
 
     // ---- HUD ----
     ctx.textAlign = 'center';
-    if (state === 'play' || state === 'over') {
-      ctx.font = 'bold 64px system-ui, sans-serif';
-      ctx.lineWidth = 8; ctx.strokeStyle = 'rgba(40,20,60,0.5)';
-      ctx.strokeText(score, W / 2, 96);
-      ctx.fillStyle = '#fff'; ctx.fillText(score, W / 2, 96);
-      ctx.font = '600 16px system-ui, sans-serif';
-      ctx.fillStyle = 'rgba(255,255,255,0.75)';
-      ctx.fillText(`Rekord ${best}`, W / 2, 122);
+    if (state === 'play') {
+      outlinedText(String(score), W / 2, 84, 64, '#ffffff');
+      ctx.textAlign = 'left';
+      outlinedText(`${lastHeight.toFixed(1).replace('.', ',')} m`, 18, 40, 20, '#fff3d6', 600, 'rgba(38,18,58,0.7)', 0.2);
+      ctx.textAlign = 'right';
+      outlinedText(`Rekord ${best}`, W - 18, 40, 18, '#ffe27a', 600, 'rgba(38,18,58,0.7)', 0.2);
+      if (perfectStreak > 1) {
+        const pulse = 1 + Math.sin(now * 10) * 0.04;
+        ctx.save(); ctx.translate(W / 2, 112); ctx.scale(pulse, pulse);
+        pill(0, 0, 112, 26, '#ffd23f', `COMBO x${perfectStreak}`, '#4a2410', 15);
+        ctx.restore();
+      }
     }
 
     if (state === 'title') {
-      panel(H * 0.52, 'Wackelturm', 'Tippen oder Leertaste: Kiste fallen lassen', 'Tippen zum Starten', `Rekord ${best}`);
+      wobbleText('Wackelturm', W / 2, H * 0.53, 60, now, '#fff6d8', '#ffc56b');
+      ctx.textAlign = 'center';
+      outlinedText('Lass die Kisten im richtigen Moment los', W / 2, H * 0.53 + 40, 17, '#fff3d6', 600, 'rgba(38,18,58,0.6)', 0.2);
+      const p = 1 + Math.sin(now * 4) * 0.04;
+      ctx.save(); ctx.translate(W / 2, H * 0.53 + 96); ctx.scale(p, p);
+      ctx.fillStyle = 'rgba(58,29,74,0.55)'; rr(ctx, -112, -22, 224, 50, 25); ctx.fill();
+      pill(0, 0, 224, 48, '#ffd23f', 'Tippen zum Starten', '#4a2410', 20);
+      ctx.restore();
+      if (best > 0) { ctx.textAlign = 'center'; outlinedText(`Rekord ${best} · ${bestHeight.toFixed(1).replace('.', ',')} m`, W / 2, H * 0.53 + 150, 16, '#ffffff', 600, 'rgba(38,18,58,0.6)', 0.2); }
     }
+
     if (state === 'over') {
-      ctx.fillStyle = 'rgba(20,10,40,0.45)';
-      ctx.fillRect(-offX / scale, -offY / scale, innerWidth / scale, innerHeight / scale);
-      panel(H * 0.42, 'Eingestürzt!', `${score} ${score === 1 ? 'Punkt' : 'Punkte'}${newBest ? ' · neuer Rekord!' : ''}`,
-            'Tippen für noch eine Runde', `Rekord ${best}`);
+      const age = Math.min(1, (performance.now() - overAt) / 350);
+      const e = 1 - Math.pow(1 - age, 3);
+      ctx.fillStyle = `rgba(20,8,40,${0.5 * e})`;
+      ctx.fillRect(vx0, vy0, vw, vh);
+      ctx.save();
+      ctx.translate(W / 2, H * 0.44 + (1 - e) * 60);
+      ctx.globalAlpha = e;
+      // Karte
+      ctx.fillStyle = 'rgba(20,8,40,0.35)'; rr(ctx, -150, -112, 300, 270, 26); ctx.fill();
+      const cg = ctx.createLinearGradient(0, -120, 0, 150);
+      cg.addColorStop(0, '#45285f'); cg.addColorStop(1, '#2a1942');
+      ctx.fillStyle = cg; rr(ctx, -150, -120, 300, 270, 26); ctx.fill();
+      ctx.strokeStyle = 'rgba(255,220,150,0.25)'; ctx.lineWidth = 2; rr(ctx, -149, -119, 298, 268, 25); ctx.stroke();
+      wobbleText('Eingestürzt!', 0, -150, 46, now, '#ffffff', '#ffb38a');
+      ctx.textAlign = 'center';
+      ctx.font = `600 15px ${FONT}`; ctx.fillStyle = 'rgba(255,240,220,0.7)';
+      ctx.fillText('PUNKTE', 0, -82);
+      outlinedText(String(score), 0, -20, 64, '#ffffff', 700, 'rgba(15,5,30,0.6)', 0.12);
+      ctx.font = `600 16px ${FONT}`; ctx.fillStyle = '#fff3d6';
+      ctx.fillText(`Höhe ${lastHeight.toFixed(1).replace('.', ',')} m  ·  Rekord ${best}`, 0, 14);
+      if (newBest || newBestH) pill(0, 48, 170, 28, '#ff7a59', newBest ? 'Neuer Rekord!' : 'Neue Rekordhöhe!', '#ffffff', 15);
+      const p = 1 + Math.sin(now * 4) * 0.04;
+      ctx.save(); ctx.translate(0, 102); ctx.scale(p, p);
+      pill(0, 0, 230, 46, '#ffd23f', 'Noch eine Runde', '#4a2410', 19);
+      ctx.restore();
+      ctx.restore();
+      ctx.globalAlpha = 1;
     }
     ctx.restore();
-  }
-
-  function panel(y, title, sub, cta, foot) {
-    ctx.textAlign = 'center';
-    ctx.font = 'bold 54px system-ui, sans-serif';
-    ctx.lineWidth = 8; ctx.strokeStyle = 'rgba(40,20,60,0.6)';
-    ctx.strokeText(title, W / 2, y); ctx.fillStyle = '#fff'; ctx.fillText(title, W / 2, y);
-    ctx.font = '600 18px system-ui, sans-serif';
-    ctx.fillStyle = '#fff3d6'; ctx.fillText(sub, W / 2, y + 40);
-    const pulse = 0.6 + 0.4 * Math.sin(performance.now() / 250);
-    ctx.globalAlpha = pulse;
-    ctx.font = 'bold 22px system-ui, sans-serif';
-    ctx.fillStyle = '#ffe066'; ctx.fillText(cta, W / 2, y + 90);
-    ctx.globalAlpha = 1;
-    ctx.font = '600 15px system-ui, sans-serif';
-    ctx.fillStyle = 'rgba(255,255,255,0.7)'; ctx.fillText(foot, W / 2, y + 120);
-  }
-
-  function mix(a, b, k) {
-    const pa = parseInt(a.slice(1), 16), pb = parseInt(b.slice(1), 16);
-    const ch = s => Math.round(((pa >> s) & 255) * (1 - k) + ((pb >> s) & 255) * k);
-    return `rgb(${ch(16)},${ch(8)},${ch(0)})`;
   }
 
   // ---- Loop ----
