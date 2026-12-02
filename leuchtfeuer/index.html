@@ -1,0 +1,379 @@
+<!doctype html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<style>body{margin:0}img{max-width:100%}</style></head><body>
+<title>Leuchtfeuer</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,800&family=DM+Sans:wght@400;600&display=swap">
+<style>
+/* Layout: eine Bildschirm-App. Kopfzeile, quadratisches Meer in der Mitte, Werkzeugleiste unten. Bewusst nur Nacht-Look. */
+:root{
+  --night:#07131f;      /* Hintergrund, Nachthimmel */
+  --sea:#0c2433;        /* Wasser */
+  --foam:#d9e8ef;       /* Text */
+  --mist:#7d97a6;       /* Nebentext */
+  --beam:#ffc65c;       /* Licht */
+  --ember:#ff6b4a;      /* Konflikt */
+  --display:"Bricolage Grotesque", "Avenir Next", system-ui, sans-serif;
+  --body:"DM Sans", system-ui, -apple-system, sans-serif;
+  color-scheme:dark;
+}
+html,body{height:100%}
+[hidden]{display:none!important}
+body{background:var(--night);color:var(--foam);font-family:var(--body);font-size:15px;overflow:hidden;
+  -webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
+#app{height:100%;display:flex;flex-direction:column;padding-block:12px;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));
+  max-width:560px;margin:0 auto;box-sizing:border-box;gap:12px}
+header{display:flex;align-items:flex-end;justify-content:space-between;gap:12px}
+h1{font-family:var(--display);font-weight:800;font-size:28px;letter-spacing:-.02em;margin:0;line-height:1;color:var(--foam)}
+h1 span{color:var(--beam)}
+.meta{font-size:13px;color:var(--mist);text-align:right;font-variant-numeric:tabular-nums;line-height:1.3}
+.meta b{color:var(--foam);font-weight:600}
+#stage{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;position:relative}
+canvas{touch-action:none;display:block;border-radius:14px}
+.goal{font-size:13.5px;color:var(--mist);text-align:center;min-height:1.3em;line-height:1.35;text-wrap:balance}
+.goal b{color:var(--beam);font-weight:600}
+nav{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+button{font:600 14px var(--body);color:var(--foam);background:rgba(217,232,239,.07);border:1px solid rgba(217,232,239,.12);
+  border-radius:12px;padding:12px 4px;cursor:pointer;min-height:46px}
+button:active{transform:scale(.97)}
+button:focus-visible{outline:2px solid var(--beam);outline-offset:2px}
+button:disabled{opacity:.35}
+.sheet{position:fixed;inset:0;background:rgba(4,10,17,.78);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);
+  display:flex;align-items:center;justify-content:center;z-index:20;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+.card{background:#0d1f2c;border:1px solid rgba(255,198,92,.18);border-radius:18px;padding:22px 20px;max-width:380px;width:100%;
+  box-sizing:border-box;max-height:88vh;overflow:auto}
+.card h2{font-family:var(--display);font-weight:800;font-size:24px;margin:0 0 12px;letter-spacing:-.01em;text-wrap:balance}
+.card p,.card li{line-height:1.5;color:#b9ccd6;margin:0}
+.card ul{padding-left:18px;margin:0 0 16px;display:grid;gap:8px}
+.card .primary{width:100%;background:var(--beam);color:#2a1a00;border:none;font-size:16px}
+.levels{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:0 0 16px}
+.levels button{font-family:var(--display);font-size:18px;font-weight:800;font-variant-numeric:tabular-nums;position:relative}
+.levels button.done{background:rgba(255,198,92,.16);border-color:rgba(255,198,92,.45);color:var(--beam)}
+.levels button.cur{outline:2px solid var(--foam);outline-offset:1px}
+.win h2{color:var(--beam)}
+.win p{margin-bottom:16px}
+@media (prefers-reduced-motion:reduce){button:active{transform:none}}
+</style>
+
+<div id="app">
+  <header>
+    <h1>Leucht<span>feuer</span></h1>
+    <div class="meta">Level <b id="lvl">1</b> von <b id="lvlMax">12</b><br><span id="size">4 × 4</span></div>
+  </header>
+  <div id="stage"><canvas id="cv" aria-label="Spielfeld"></canvas></div>
+  <div class="goal" id="goal">Zieh vom Leuchtturm aus Strahlen übers Wasser.</div>
+  <nav>
+    <button id="bUndo" type="button">Zurück</button>
+    <button id="bReset" type="button">Neu</button>
+    <button id="bHint" type="button">Tipp</button>
+    <button id="bLevels" type="button">Level</button>
+  </nav>
+</div>
+
+<div class="sheet" id="help" hidden>
+  <div class="card">
+    <h2>Bring Licht aufs Meer</h2>
+    <ul>
+      <li>Jeder Leuchtturm schickt gerade Strahlen nach oben, unten, links und rechts.</li>
+      <li>Die Zahl sagt, wie viele Felder er <b>insgesamt</b> beleuchtet.</li>
+      <li>Jedes Wasserfeld muss von genau <b>einem</b> Strahl getroffen werden. Strahlen dürfen sich nicht kreuzen.</li>
+      <li>Felsen, Türme und der Rand stoppen das Licht.</li>
+    </ul>
+    <p style="margin-bottom:16px"><b>Steuerung:</b> Vom Turm aus wischen zieht einen Strahl. Auf ein Strahlfeld tippen kürzt ihn. Auf den Turm tippen löscht seine Strahlen.</p>
+    <button class="primary" id="bHelpOk" type="button">Los geht's</button>
+  </div>
+</div>
+
+<div class="sheet" id="levelSheet" hidden>
+  <div class="card">
+    <h2>Level wählen</h2>
+    <div class="levels" id="levelGrid"></div>
+    <button id="bRules" type="button" style="width:100%;margin-bottom:8px">Regeln ansehen</button>
+    <button class="primary" id="bLevelClose" type="button">Schließen</button>
+  </div>
+</div>
+
+<div class="sheet win" id="winSheet" hidden>
+  <div class="card">
+    <h2 id="winTitle">Das Meer leuchtet</h2>
+    <p id="winText">Alle Boote finden heim.</p>
+    <button class="primary" id="bNext" type="button">Nächstes Level</button>
+  </div>
+</div>
+
+<script>
+(()=>{
+// ---------- Level-Daten (jedes Level hat genau eine Lösung, per Solver geprüft) ----------
+const LEVELS=[["..2.","1...",".3.1","##2."],["#.2..","....1","...6.",".2..1","3.2.."],["1...1","#.2..",".5...","1..2.","....5"],["2.#..5","...2..","#4..#.","#..3..",".3..2.","#.1..#"],[".3...#","1#1.4.","......","#4....","...5#.","1.#..4"],[".7..#.","...1#.","....2.","3....6","...1..","#.6..."],[".1.##.1","7..3...","..3...#",".#...5.",".###.#2","....6..",".3...#."],["3....1.","..#.4..",".3...#.",
+"...4.#.","3.6...6",".#..3..",".#.#.#."],[".2....3","1...3..",".6.....","#..##.1","..6....","2....8.",".##1..#"],["#1..5...","##2..1#2","#..#....",".2....5.","..8....#","2..###..",".#..3..1","......9."],["...2..1.","5...7..4",".4....1.","...#..#.",".....5..","..6.#.#.","#......6",".2#.2.#."],["1..5..1.",".2...5..","....2.#.","7...#.#.",".#.....7","..1..#..",".#.2..2.","2...4..3"]];
+const D=[[-1,0],[0,1],[1,0],[0,-1]];
+const C={sea:"#0c2433",sea2:"#0f2c3e",grid:"rgba(217,232,239,.06)",rock:"#2b3740",rock2:"#3b4a55",beam:"#ffc65c",
+  beamSoft:"rgba(255,198,92,.22)",ember:"#ff6b4a",emberSoft:"rgba(255,107,74,.32)",foam:"#d9e8ef",mist:"#7d97a6",tower:"#e9eef1",stripe:"#c8483a"};
+
+const store={get(k,d){try{const v=localStorage.getItem("lf_"+k);return v==null?d:JSON.parse(v)}catch(e){return d}},
+  set(k,v){try{localStorage.setItem("lf_"+k,JSON.stringify(v))}catch(e){}}};
+
+const cv=document.getElementById("cv"),ctx=cv.getContext("2d");
+const $=id=>document.getElementById(id);
+let P,arms,hist,cell,pad,won=false,winT=0,solved=store.get("solved",[]),lvIndex=store.get("level",0);
+if(lvIndex>=LEVELS.length)lvIndex=0;
+
+// kleine deterministische Zufallszahl pro Feld (Boote, Felsform, Wellen)
+function hash(a,b,c){let h=(a*374761393+b*668265263+c*2147483647)|0;h=Math.imul(h^h>>>13,1274126177);return((h^h>>>16)>>>0)/4294967296}
+
+function load(i){
+  lvIndex=i;store.set("level",i);
+  const rows=LEVELS[i];P={H:rows.length,W:rows[0].length,g:[],lights:[],lightAt:{}};
+  rows.forEach((row,r)=>{P.g.push([]);[...row].forEach((ch,c)=>{
+    if(ch==="#")P.g[r].push("rock");
+    else if(ch===".")P.g[r].push("water");
+    else{P.g[r].push("light");P.lightAt[r*100+c]=P.lights.length;P.lights.push({r,c,n:parseInt(ch,36)})}
+  })});
+  P.boats={};let wi=0;
+  for(let r=0;r<P.H;r++)for(let c=0;c<P.W;c++)if(P.g[r][c]==="water"){if(hash(i+3,r,c)<.13)P.boats[r*100+c]=true;wi++}
+  P.reach=P.lights.map(L=>D.map(([dr,dc])=>{let k=0,r=L.r+dr,c=L.c+dc;while(inb(r,c)&&P.g[r][c]==="water"){k++;r+=dr;c+=dc}return k}));
+  P.solution=solve();
+  arms=P.lights.map(()=>[0,0,0,0]);hist=[];won=false;
+  $("winSheet").hidden=true;
+  $("lvl").textContent=i+1;$("lvlMax").textContent=LEVELS.length;$("size").textContent=P.W+" × "+P.H;
+  resize();update();
+}
+const inb=(r,c)=>r>=0&&c>=0&&r<P.H&&c<P.W;
+
+// ---------- Solver (für Tipps) ----------
+function solve(){
+  const W=P.W,opts=P.lights.map((L,li)=>{const R=P.reach[li],res=[];
+    for(let a=0;a<=R[0];a++)for(let b=0;b<=R[1];b++)for(let c=0;c<=R[2];c++){const d=L.n-a-b-c;if(d>=0&&d<=R[3])res.push([a,b,c,d])}
+    return res.map(ar=>{const cells=[];ar.forEach((k,di)=>{for(let s=1;s<=k;s++)cells.push((L.r+D[di][0]*s)*W+L.c+D[di][1]*s)});return{ar,cells}})});
+  const water=[];for(let r=0;r<P.H;r++)for(let c=0;c<W;c++)if(P.g[r][c]==="water")water.push(r*W+c);
+  const used=new Uint8Array(W*P.H),done=new Array(P.lights.length).fill(false),cur=[];let sol=null;
+  (function rec(){
+    if(sol)return;let best=-1,bo=null;
+    for(let i=0;i<P.lights.length;i++)if(!done[i]){const v=opts[i].filter(o=>o.cells.every(x=>!used[x]));if(!v.length)return;if(!bo||v.length<bo.length){best=i;bo=v}}
+    if(best<0){if(water.every(x=>used[x]))sol=cur.map(a=>a.slice());return}
+    done[best]=true;
+    for(const o of bo){o.cells.forEach(x=>used[x]=1);cur[best]=o.ar;rec();o.cells.forEach(x=>used[x]=0);if(sol)break}
+    done[best]=false;
+  })();
+  return sol;
+}
+
+// ---------- Zustand ----------
+function litMap(){
+  const m={};
+  P.lights.forEach((L,li)=>arms[li].forEach((k,d)=>{for(let s=1;s<=k;s++){const key=(L.r+D[d][0]*s)*100+L.c+D[d][1]*s;(m[key]=m[key]||[]).push([li,d,s])}}));
+  return m;
+}
+const total=li=>arms[li].reduce((a,b)=>a+b,0);
+function status(){
+  const m=litMap();let dark=0,conflict=0,water=0;
+  for(let r=0;r<P.H;r++)for(let c=0;c<P.W;c++)if(P.g[r][c]==="water"){water++;const n=(m[r*100+c]||[]).length;if(!n)dark++;else if(n>1)conflict++}
+  const unmet=P.lights.filter((L,i)=>total(i)!==L.n).length;
+  return{m,dark,conflict,unmet,water};
+}
+function snapshot(){hist.push(arms.map(a=>a.slice()));if(hist.length>200)hist.shift()}
+function update(){
+  const s=status();
+  $("bUndo").disabled=!hist.length;
+  const g=$("goal");
+  if(won){g.innerHTML="<b>Gelöst!</b>"}
+  else if(s.conflict)g.innerHTML="<b style='color:var(--ember)'>Strahlen kreuzen sich.</b> Jedes Feld nur einmal beleuchten.";
+  else if(s.dark===s.water)g.textContent="Wisch vom Leuchtturm aus, um einen Strahl zu ziehen.";
+  else if(!s.dark&&s.unmet)g.innerHTML="Alles hell, aber <b>"+s.unmet+"</b> Turm"+(s.unmet>1?"e stimmen":" stimmt")+" noch nicht.";
+  else g.innerHTML="Noch <b>"+s.dark+"</b> dunkle"+(s.dark===1?"s Feld":" Felder")+".";
+  if(!won&&!s.dark&&!s.conflict&&!s.unmet)win(s);
+}
+
+// ---------- Gewinnen ----------
+let sparks=[];
+function win(s){
+  won=true;winT=performance.now();
+  if(!solved.includes(lvIndex)){solved.push(lvIndex);store.set("solved",solved)}
+  // Funken an jedem Boot
+  sparks=[];
+  for(const k in P.boats){const r=Math.floor(k/100),c=k%100;for(let i=0;i<10;i++)sparks.push({r,c,a:Math.random()*6.28,v:.4+Math.random()*.9,d:Math.random()*400})}
+  update();
+  const last=lvIndex===LEVELS.length-1;
+  const boats=Object.keys(P.boats).length;
+  $("winTitle").textContent=last?"Alle Küsten leuchten":"Das Meer leuchtet";
+  $("winText").textContent=last?"Du hast alle "+LEVELS.length+" Level gelöst. Stark.":(boats?(boats===1?"Ein Boot findet":boats+" Boote finden")+" sicher heim.":"Kein Feld bleibt dunkel.");
+  $("bNext").textContent=last?"Nochmal von vorn":"Nächstes Level";
+  setTimeout(()=>{if(won)$("winSheet").hidden=false},2100);
+}
+
+// ---------- Größe ----------
+function resize(){
+  const st=$("stage"),w=st.clientWidth,h=st.clientHeight;
+  const size=Math.max(120,Math.min(w,h*P.W/P.H));
+  pad=Math.round(size*.03);
+  cell=(size-pad*2)/P.W;
+  const cw=size,ch=cell*P.H+pad*2;
+  const dpr=Math.min(3,window.devicePixelRatio||1);
+  cv.style.width=cw+"px";cv.style.height=ch+"px";cv.width=Math.round(cw*dpr);cv.height=Math.round(ch*dpr);
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+}
+addEventListener("resize",()=>{if(P)resize()});
+
+// ---------- Eingabe ----------
+let drag=null;
+function cellAt(e){const b=cv.getBoundingClientRect();const x=e.clientX-b.left-pad,y=e.clientY-b.top-pad;return{r:Math.floor(y/cell),c:Math.floor(x/cell),x,y}}
+function setArm(li,d,len){
+  const L=P.lights[li];const others=total(li)-arms[li][d];
+  len=Math.max(0,Math.min(len,P.reach[li][d],L.n-others));
+  if(arms[li][d]!==len){arms[li][d]=len;return true}return false;
+}
+cv.addEventListener("pointerdown",e=>{
+  if(won)return;cv.setPointerCapture(e.pointerId);
+  const p=cellAt(e);if(!inb(p.r,p.c))return;
+  const key=p.r*100+p.c;
+  if(P.lightAt[key]!=null){drag={li:P.lightAt[key],moved:false,tap:"light",start:p,snap:false};return}
+  const m=litMap()[key];
+  if(m&&m.length){const [li,d,s]=m[m.length-1];drag={li,lockD:d,moved:false,tap:"beam",tapS:s,start:p,snap:false};return}
+  // dunkles Wasser: nächster Turm mit freier Sicht, falls eindeutig
+  const cand=[];D.forEach(([dr,dc],d)=>{let r=p.r-dr,c=p.c-dc,s=1;while(inb(r,c)&&P.g[r][c]==="water"){r-=dr;c-=dc;s++}
+    if(inb(r,c)&&P.g[r][c]==="light")cand.push({li:P.lightAt[r*100+c],d,s})});
+  const fit=cand.filter(o=>total(o.li)-arms[o.li][o.d]+o.s<=P.lights[o.li].n);
+  if(fit.length===1){snapshot();setArm(fit[0].li,fit[0].d,fit[0].s);drag={li:fit[0].li,lockD:fit[0].d,moved:true,start:p,snap:true};update()}
+  else{shake=performance.now();shakeCell=key}
+});
+cv.addEventListener("pointermove",e=>{
+  if(!drag)return;const p=cellAt(e);
+  if(!drag.moved&&p.r===drag.start.r&&p.c===drag.start.c)return;
+  const L=P.lights[drag.li];let d=-1,len=0;
+  if(drag.lockD!=null){d=drag.lockD;len=Math.abs(d%2?p.c-L.c:p.r-L.r);
+    const sign=D[d][0]+D[d][1];const delta=d%2?p.c-L.c:p.r-L.r;if(delta*sign<=0)len=0}
+  else{const dr=p.r-L.r,dc=p.c-L.c;if(!dr&&!dc){return}
+    if(Math.abs(dr)>=Math.abs(dc))d=dr<0?0:2;else d=dc>0?1:3;len=Math.max(Math.abs(dr),Math.abs(dc));drag.lockD=null}
+  if(!drag.snap){snapshot();drag.snap=true}
+  drag.moved=true;
+  if(setArm(drag.li,d,len))update();
+});
+function end(){
+  if(!drag)return;
+  if(!drag.moved){
+    if(drag.tap==="light"&&total(drag.li)){snapshot();arms[drag.li]=[0,0,0,0];update()}
+    if(drag.tap==="beam"){snapshot();setArm(drag.li,drag.lockD,drag.tapS-1);update()}
+  }else if(drag.snap&&hist.length&&JSON.stringify(hist[hist.length-1])===JSON.stringify(arms))hist.pop();
+  drag=null;update();
+}
+cv.addEventListener("pointerup",end);cv.addEventListener("pointercancel",end);
+
+$("bUndo").onclick=()=>{if(won||!hist.length)return;arms=hist.pop();update()};
+$("bReset").onclick=()=>{if(won)return;if(arms.some(a=>a.some(x=>x))){snapshot();arms=P.lights.map(()=>[0,0,0,0]);update()}};
+$("bHint").onclick=()=>{
+  if(won||!P.solution)return;
+  // ersten Turm, der nicht der Lösung entspricht, korrigieren
+  const i=P.lights.findIndex((L,li)=>arms[li].join()!==P.solution[li].join());if(i<0)return;
+  snapshot();arms[i]=P.solution[i].slice();
+  // andere Türme, die jetzt mit diesem kollidieren, kürzen
+  const mine=new Set();P.solution[i].forEach((k,d)=>{for(let s=1;s<=k;s++)mine.add((P.lights[i].r+D[d][0]*s)*100+P.lights[i].c+D[d][1]*s)});
+  P.lights.forEach((L,li)=>{if(li===i)return;arms[li].forEach((k,d)=>{for(let s=1;s<=k;s++){if(mine.has((L.r+D[d][0]*s)*100+L.c+D[d][1]*s)){arms[li][d]=s-1;break}}})});
+  hintPulse={li:i,t:performance.now()};update();
+};
+let hintPulse=null,shake=0,shakeCell=-1;
+function openLevels(){
+  const g=$("levelGrid");g.innerHTML="";
+  LEVELS.forEach((rows,i)=>{const b=document.createElement("button");b.type="button";b.textContent=i+1;
+    b.className=(solved.includes(i)?"done ":"")+(i===lvIndex?"cur":"");b.setAttribute("aria-label","Level "+(i+1)+(solved.includes(i)?", gelöst":""));
+    b.onclick=()=>{$("levelSheet").hidden=true;load(i)};g.appendChild(b)});
+  $("levelSheet").hidden=false;
+}
+$("bLevels").onclick=openLevels;
+$("bLevelClose").onclick=()=>$("levelSheet").hidden=true;
+$("bRules").onclick=()=>{$("levelSheet").hidden=true;$("help").hidden=false};
+$("bHelpOk").onclick=()=>{$("help").hidden=true;store.set("seenHelp",true)};
+$("bNext").onclick=()=>load((lvIndex+1)%LEVELS.length);
+
+// ---------- Zeichnen ----------
+const reduce=matchMedia("(prefers-reduced-motion: reduce)").matches;
+function rrect(x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath()}
+function drawRock(x,y,r,c){
+  const n=7,cx=x+cell/2,cy=y+cell/2+cell*.04;ctx.beginPath();
+  for(let i=0;i<n;i++){const a=i/n*6.283+hash(r,c,i)*.5,rad=cell*(.3+hash(c,r,i+9)*.12);const px=cx+Math.cos(a)*rad,py=cy+Math.sin(a)*rad*.82;i?ctx.lineTo(px,py):ctx.moveTo(px,py)}
+  ctx.closePath();const g=ctx.createLinearGradient(x,y,x,y+cell);g.addColorStop(0,C.rock2);g.addColorStop(1,C.rock);ctx.fillStyle=g;ctx.fill();
+  ctx.strokeStyle="rgba(0,0,0,.35)";ctx.lineWidth=1;ctx.stroke();
+}
+function drawBoat(x,y,lit,t,glow){
+  const cx=x+cell/2,cy=y+cell*.58,s=cell*.26,bob=reduce?0:Math.sin(t/700+x)*cell*.02;
+  ctx.save();ctx.translate(cx,cy+bob);
+  if(lit){ctx.fillStyle="rgba(255,198,92,"+(.25+glow*.35)+")";ctx.beginPath();ctx.arc(0,-s*.2,s*1.4,0,6.283);ctx.fill()}
+  ctx.fillStyle=lit?"#f3e3c3":"#55707f";ctx.beginPath();ctx.moveTo(-s,0);ctx.lineTo(s,0);ctx.lineTo(s*.65,s*.45);ctx.lineTo(-s*.65,s*.45);ctx.closePath();ctx.fill();
+  ctx.fillStyle=lit?"#ffd98a":"#3f5866";ctx.fillRect(-s*.35,-s*.45,s*.6,s*.45);
+  ctx.fillStyle=lit?"#ff9f2e":"#22323c";ctx.fillRect(-s*.18,-s*.33,s*.22,s*.2);
+  ctx.restore();
+}
+function drawLight(L,li,x,y,t){
+  const cur=total(li),ok=cur===L.n,cx=x+cell/2,cy=y+cell/2;
+  if(ok){const g=ctx.createRadialGradient(cx,cy,0,cx,cy,cell*.85);g.addColorStop(0,"rgba(255,198,92,.55)");g.addColorStop(1,"rgba(255,198,92,0)");ctx.fillStyle=g;ctx.fillRect(x-cell*.4,y-cell*.4,cell*1.8,cell*1.8)}
+  if(hintPulse&&hintPulse.li===li){const k=(t-hintPulse.t)/900;if(k<1){ctx.strokeStyle="rgba(255,255,255,"+(1-k)+")";ctx.lineWidth=2;ctx.beginPath();ctx.arc(cx,cy,cell*(.38+k*.4),0,6.283);ctx.stroke()}}
+  const R=cell*.38;
+  // Sockel
+  ctx.fillStyle=ok?"#fff6e2":C.tower;ctx.beginPath();ctx.arc(cx,cy,R,0,6.283);ctx.fill();
+  // Streifenring
+  ctx.strokeStyle=C.stripe;ctx.lineWidth=Math.max(2,cell*.06);ctx.beginPath();ctx.arc(cx,cy,R-ctx.lineWidth/2,0,6.283);ctx.stroke();
+  // Fortschritt
+  if(cur&&!ok){ctx.strokeStyle=C.beam;ctx.lineWidth=Math.max(2,cell*.06);ctx.beginPath();ctx.arc(cx,cy,R-ctx.lineWidth/2,-1.5708,-1.5708+6.283*cur/L.n);ctx.stroke()}
+  ctx.fillStyle=ok?"#9a4d00":"#1a2a36";ctx.font="800 "+Math.round(cell*.42)+"px "+getComputedStyle(document.body).getPropertyValue("--display");
+  ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillText(L.n,cx,cy+cell*.02);
+}
+function frame(t){
+  requestAnimationFrame(frame);
+  if(!P)return;
+  const w=cv.width/(window.devicePixelRatio>1?Math.min(3,devicePixelRatio):1),hgt=cell*P.H+pad*2;
+  ctx.clearRect(0,0,w,hgt);
+  // Meer
+  const bg=ctx.createLinearGradient(0,0,0,hgt);bg.addColorStop(0,"#0f2b3c");bg.addColorStop(1,"#081a26");ctx.fillStyle=bg;rrect(0,0,cell*P.W+pad*2,hgt,14);ctx.fill();
+  const s=status(),m=s.m;
+  const wk=won?Math.min(1,(t-winT)/1400):0;
+  for(let r=0;r<P.H;r++)for(let c=0;c<P.W;c++){
+    const x=pad+c*cell,y=pad+r*cell,kind=P.g[r][c],key=r*100+c;
+    if(kind==="rock"){drawRock(x,y,r,c);continue}
+    if(kind==="water"){
+      const hits=m[key]||[];
+      // Wellen
+      ctx.strokeStyle=C.grid;ctx.lineWidth=1;rrect(x+1.5,y+1.5,cell-3,cell-3,cell*.14);ctx.stroke();
+      if(!reduce){ctx.strokeStyle="rgba(217,232,239,"+(.05+.04*Math.sin(t/900+r+c))+")";ctx.beginPath();
+        const wy=y+cell*(.3+hash(r,c,1)*.4),ph=t/800+hash(c,r,2)*6;ctx.moveTo(x+cell*.2,wy);
+        ctx.quadraticCurveTo(x+cell*.35,wy-cell*.06*Math.sin(ph),x+cell*.5,wy);ctx.quadraticCurveTo(x+cell*.65,wy+cell*.06*Math.sin(ph),x+cell*.8,wy);ctx.stroke()}
+      if(hits.length===1){ctx.fillStyle=C.beamSoft;rrect(x+1.5,y+1.5,cell-3,cell-3,cell*.14);ctx.fill()}
+      if(hits.length>1){ctx.fillStyle=C.emberSoft;rrect(x+1.5,y+1.5,cell-3,cell-3,cell*.14);ctx.fill()}
+      if(won){
+        // Welle: Felder leuchten nach Entfernung vom Turm auf
+        const step=hits.length?hits[0][2]:0;const k=Math.max(0,Math.min(1,(t-winT-step*110)/500));
+        ctx.fillStyle="rgba(255,214,140,"+(k*.32+(reduce?0:.06*Math.sin(t/400+r*.7+c*.5))*k)+")";rrect(x+1.5,y+1.5,cell-3,cell-3,cell*.14);ctx.fill();
+      }
+      if(shakeCell===key&&t-shake<350){ctx.strokeStyle="rgba(255,107,74,"+(1-(t-shake)/350)+")";ctx.lineWidth=2;rrect(x+3,y+3,cell-6,cell-6,cell*.14);ctx.stroke()}
+    }
+  }
+  // Strahlen
+  ctx.lineCap="round";
+  P.lights.forEach((L,li)=>arms[li].forEach((k,d)=>{
+    if(!k)return;const cx=pad+L.c*cell+cell/2,cy=pad+L.r*cell+cell/2;
+    const ex=cx+D[d][1]*cell*(k+.0),ey=cy+D[d][0]*cell*(k+.0);
+    let bad=false;for(let s2=1;s2<=k;s2++){const kk=(L.r+D[d][0]*s2)*100+L.c+D[d][1]*s2;if((m[kk]||[]).length>1)bad=true}
+    const col=bad?C.ember:C.beam;
+    ctx.globalAlpha=.35;ctx.strokeStyle=col;ctx.lineWidth=cell*.34;ctx.beginPath();ctx.moveTo(cx,cy);ctx.lineTo(ex,ey);ctx.stroke();
+    ctx.globalAlpha=1;ctx.lineWidth=Math.max(2,cell*.08);ctx.beginPath();ctx.moveTo(cx,cy);ctx.lineTo(ex,ey);ctx.stroke();
+    ctx.fillStyle=col;ctx.beginPath();ctx.arc(ex,ey,Math.max(3,cell*.09),0,6.283);ctx.fill();
+  }));
+  // Boote
+  for(const k in P.boats){const r=Math.floor(k/100),c=k%100;const lit=(m[k]||[]).length===1;drawBoat(pad+c*cell,pad+r*cell,lit,t,won?wk:0)}
+  // Türme
+  P.lights.forEach((L,li)=>drawLight(L,li,pad+L.c*cell,pad+L.r*cell,t));
+  // Funken
+  if(won&&!reduce){for(const p of sparks){const age=(t-winT-600-p.d)/1000;if(age<0||age>1.2)continue;
+    const cx=pad+p.c*cell+cell/2+Math.cos(p.a)*p.v*cell*age,cy=pad+p.r*cell+cell*.4+Math.sin(p.a)*p.v*cell*age-age*age*cell*.4;
+    ctx.fillStyle="rgba(255,214,140,"+(1-age/1.2)+")";ctx.beginPath();ctx.arc(cx,cy,Math.max(1.5,cell*.035),0,6.283);ctx.fill()}}
+}
+
+load(lvIndex);
+if(!store.get("seenHelp",false))$("help").hidden=false;
+document.fonts&&document.fonts.ready.then(()=>{});
+requestAnimationFrame(frame);
+})();
+</script>
+
+</body></html>
