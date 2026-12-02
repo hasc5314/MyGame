@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<style>body{margin:0}</style></head><body>
+<title>Leuchtfeuer Inseln</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,800&family=DM+Sans:wght@400;600&display=swap">
+<style>
+/* Layout: eine Bildschirm-App. Kopf mit Level/Zeit, Regelkarten, Inselleiste, quadratisches Feld, Werkzeugleiste. Bewusst nur Nacht-Look. */
+:root{
+  --night:#07131f; --panel:#0d1f2c; --foam:#e3eef3; --mist:#7d97a6; --beam:#ffc65c; --ember:#ff6b4a;
+  --display:"Bricolage Grotesque","Avenir Next",system-ui,sans-serif;
+  --body:"DM Sans",system-ui,-apple-system,sans-serif;
+  color-scheme:dark;
+}
+html,body{height:100%}
+[hidden]{display:none!important}
+body{background:var(--night);color:var(--foam);font-family:var(--body);font-size:15px;overflow:hidden;
+  -webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
+#app{height:100%;display:flex;flex-direction:column;padding-block:10px;gap:10px;box-sizing:border-box;max-width:560px;margin:0 auto;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+h1{font-family:var(--display);font-weight:800;font-size:26px;letter-spacing:-.02em;margin:0;line-height:1}
+h1 span{color:var(--beam)}
+.stats{display:flex;gap:16px;text-align:right}
+.stat{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--mist);line-height:1.2}
+.stat b{display:block;font-family:var(--display);font-size:20px;letter-spacing:0;text-transform:none;color:var(--foam);font-variant-numeric:tabular-nums}
+.rules{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.rule{background:var(--panel);border:1px solid rgba(227,238,243,.08);border-radius:10px;padding:7px 8px;font-size:12px;line-height:1.25;color:#b9ccd6;display:flex;gap:7px;align-items:center}
+.rule svg{flex:none}
+.isles{display:flex;justify-content:center;gap:5px;flex-wrap:wrap;min-height:22px}
+.isle{width:18px;height:18px;border-radius:50%;opacity:.45;display:grid;place-items:center;transition:opacity .2s,transform .2s}
+.isle.done{opacity:1;transform:scale(1.12);box-shadow:0 0 10px rgba(255,198,92,.55)}
+.isle.done::after{content:"";width:6px;height:6px;border-radius:50%;background:#fff6e2}
+#stage{flex:1;min-height:0;display:flex;align-items:center;justify-content:center}
+#board{display:grid;touch-action:none;border-radius:12px;overflow:hidden;border:3px solid #02080e;background:#02080e;position:relative}
+.c{position:relative;display:grid;place-items:center;box-sizing:border-box;border:0 solid #02080e;cursor:pointer}
+.c::before{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(255,255,255,.10),rgba(0,0,0,.10));pointer-events:none}
+.c[data-s="t"]{z-index:2}
+#board.won .c[data-s="t"]{z-index:4}
+.c.x::after{content:"";width:34%;height:34%;background:
+  linear-gradient(45deg,transparent 42%,rgba(2,8,14,.62) 42% 58%,transparent 58%),
+  linear-gradient(-45deg,transparent 42%,rgba(2,8,14,.62) 42% 58%,transparent 58%)}
+.c.auto::after{content:"";width:16%;height:16%;border-radius:50%;background:rgba(2,8,14,.42)}
+.c.bad{box-shadow:inset 0 0 0 3px var(--ember)}
+.c.hint{animation:hint 1s ease-in-out 3}
+@keyframes hint{50%{box-shadow:inset 0 0 0 4px #fff}}
+.c svg{width:72%;height:72%;position:relative;z-index:1;filter:drop-shadow(0 2px 2px rgba(0,0,0,.45))}
+.c .glow{position:absolute;inset:-60%;background:radial-gradient(circle,rgba(255,214,140,.65),rgba(255,214,140,0) 60%);opacity:0;pointer-events:none;z-index:2;transition:opacity .5s}
+#board.won .c .glow{opacity:1}
+#board.won .c{filter:saturate(1.15) brightness(1.08);transition:filter .6s}
+.lamp{fill:#3a4a55;transition:fill .4s}
+#board.won .lamp{fill:#ffd27a}
+.ray{position:absolute;left:50%;top:50%;width:0;height:0;pointer-events:none;z-index:3}
+.ray::before{content:"";position:absolute;left:0;top:-3px;height:6px;width:0;border-radius:3px;
+  background:linear-gradient(90deg,rgba(255,214,140,.9),rgba(255,214,140,0));transform-origin:0 50%}
+#board.won .ray::before{animation:sweep 1.3s ease-out forwards}
+@keyframes sweep{0%{width:0;opacity:1}70%{opacity:1}100%{width:var(--len);opacity:0}}
+.goal{font-size:13.5px;color:var(--mist);text-align:center;min-height:1.3em;line-height:1.35}
+.goal b{color:var(--beam);font-weight:600}
+.goal .err{color:var(--ember);font-weight:600}
+nav{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+button{font:600 14px var(--body);color:var(--foam);background:rgba(227,238,243,.07);border:1px solid rgba(227,238,243,.12);
+  border-radius:12px;padding:11px 4px;cursor:pointer;min-height:46px;position:relative}
+button:active{transform:scale(.97)}
+button:focus-visible{outline:2px solid var(--beam);outline-offset:2px}
+button:disabled{opacity:.35}
+.badge{position:absolute;top:-6px;right:6px;background:var(--beam);color:#2a1a00;font-size:11px;border-radius:9px;padding:1px 6px;font-variant-numeric:tabular-nums}
+.sheet{position:fixed;inset:0;background:rgba(4,10,17,.78);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;z-index:20;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+.card{background:var(--panel);border:1px solid rgba(255,198,92,.18);border-radius:18px;padding:22px 20px;max-width:380px;width:100%;box-sizing:border-box;max-height:88vh;overflow:auto}
+.card h2{font-family:var(--display);font-weight:800;font-size:24px;margin:0 0 12px;letter-spacing:-.01em;text-wrap:balance}
+.card p,.card li{line-height:1.5;color:#b9ccd6;margin:0}
+.card ul{padding-left:18px;margin:0 0 14px;display:grid;gap:7px}
+.card .primary{width:100%;background:var(--beam);color:#2a1a00;border:none;font-size:16px}
+.levels{display:grid;grid-template-columns:repeat(5,1fr);gap:7px;margin:0 0 14px}
+.levels button{font-family:var(--display);font-size:17px;font-weight:800;font-variant-numeric:tabular-nums;padding:10px 0}
+.levels button small{display:block;font:500 10px var(--body);color:var(--mist)}
+.levels button.done{background:rgba(255,198,92,.16);border-color:rgba(255,198,92,.45);color:var(--beam)}
+.levels button.cur{outline:2px solid var(--foam);outline-offset:1px}
+.toggle{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 12px;color:#b9ccd6;line-height:1.35}
+.toggle input{width:44px;height:26px;accent-color:var(--beam);flex:none}
+.win h2{color:var(--beam)}
+.win p{margin-bottom:16px}
+@media (max-height:640px){.rules{display:none}}
+@media (prefers-reduced-motion:reduce){button:active{transform:none}.c.hint{animation:none;box-shadow:inset 0 0 0 4px #fff}#board.won .ray::before{animation:none}}
+</style>
+
+<div id="app">
+  <header>
+    <h1>Leucht<span>feuer</span></h1>
+    <div class="stats">
+      <div class="stat">Level<b id="lvl">1</b></div>
+      <div class="stat">Zeit<b id="time">0:00</b></div>
+    </div>
+  </header>
+  <div class="rules" aria-label="Regeln">
+    <div class="rule"><svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><rect x="1" y="1" width="20" height="20" rx="4" fill="#3f8fbf"/><circle cx="11" cy="11" r="4" fill="#fff6e2"/></svg>1 Turm pro Insel</div>
+    <div class="rule"><svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><rect x="1" y="8" width="20" height="6" rx="2" fill="#7d97a6"/><rect x="8" y="1" width="6" height="20" rx="2" fill="#7d97a6"/><circle cx="11" cy="11" r="3.4" fill="#fff6e2"/></svg>1 pro Zeile und Spalte</div>
+    <div class="rule"><svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><circle cx="6" cy="6" r="4" fill="#fff6e2"/><circle cx="16" cy="16" r="4" fill="#fff6e2"/><path d="M3 19 19 3" stroke="#ff6b4a" stroke-width="2.4" stroke-linecap="round"/></svg>Türme berühren sich nie</div>
+  </div>
+  <div class="isles" id="isles" aria-label="Inseln mit Leuchtturm"></div>
+  <div id="stage"><div id="board" role="grid" aria-label="Spielfeld"></div></div>
+  <div class="goal" id="goal" aria-live="polite"></div>
+  <nav>
+    <button id="bUndo" type="button">Zurück</button>
+    <button id="bReset" type="button">Neu</button>
+    <button id="bHint" type="button">Tipp<span class="badge" id="hintCount">3</span></button>
+    <button id="bLevels" type="button">Level</button>
+  </nav>
+</div>
+
+<div class="sheet" id="help" hidden>
+  <div class="card">
+    <h2>Jede Insel braucht ihr Licht</h2>
+    <ul>
+      <li>Setz auf jede farbige Insel genau <b>einen</b> Leuchtturm.</li>
+      <li>In jeder Zeile und jeder Spalte steht auch genau einer.</li>
+      <li>Zwei Türme dürfen sich nie berühren, auch nicht schräg.</li>
+    </ul>
+    <p style="margin-bottom:16px"><b>Tippen:</b> einmal für ein Kreuz, zweimal für einen Leuchtturm, dreimal zum Leeren. Über Felder wischen setzt viele Kreuze auf einmal.</p>
+    <button class="primary" id="bHelpOk" type="button">Los geht's</button>
+  </div>
+</div>
+
+<div class="sheet" id="levelSheet" hidden>
+  <div class="card">
+    <h2>Level wählen</h2>
+    <div class="levels" id="levelGrid"></div>
+    <label class="toggle" for="autoX"><span>Gesperrte Felder automatisch markieren</span><input type="checkbox" id="autoX"></label>
+    <button id="bRules" type="button" style="width:100%;margin-bottom:8px">Regeln ansehen</button>
+    <button class="primary" id="bLevelClose" type="button">Schließen</button>
+  </div>
+</div>
+
+<div class="sheet win" id="winSheet" hidden>
+  <div class="card">
+    <h2 id="winTitle">Die Küste leuchtet</h2>
+    <p id="winText"></p>
+    <button class="primary" id="bNext" type="button">Nächstes Level</button>
+  </div>
+</div>
+
+<script>
+(()=>{
+// Jedes Level: Zeilen aus Inselnummern (Basis 36). Per Solver geprüft: genau eine Lösung.
+const LEVELS=[["01122","00123","04443","04443","04333"],["01122","01133","04433","04433","00333"],["000122","330122","440125","441155","441155","455555"],["011122","000122","033444","333345","333355","333555"],["0011122","3010122","3000122","0044442","5546666","5546666","5566666"],["0011112","0001122","3311444","5311444","5516644","5511644","5666644"],["0011222","0013242","0033344","5033344","5563344","5554444","4444444"],["00000122","03300122","44355522","44455552","64455555","64457757","64455777","66655577"],["00000122","33001122","33341125","34444555","66445555","64445555","64666555","66677555"],["00011233","00011333","00043353","06647755","66447775","46444755","44447755","44447555"],["011112222","001111222","033114422","333344525","333345555","336666656","766666656","777666666","777866666"],["001112222","011332222","014432255","444442655","444466665","744666555","777666665","776668885","777688888"],["000111122","000001112","333444122","334444222","335444466","355466666","355444466","557446666","557777768"],["0111112223","0000412523","0066442523","0006644533","7006664533","8066665535","8966965555","8996966555","8999969555","8889999995"],["0001111122","0033311122","0033111124","0533133624","5533336666","5533666766","5888887766","8888777777","8887777777","9988777777"]];
+const COLORS=["#c9a43a","#3f8fbf","#b85d5d","#7b62b8","#4fa37a","#d0803f","#36a3a0","#c46a9a","#5d7fb0","#8fa04a"];
+const store={get(k,d){try{const v=localStorage.getItem("lf2_"+k);return v==null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem("lf2_"+k,JSON.stringify(v))}catch(e){}}};
+const $=id=>document.getElementById(id);
+const board=$("board");
+const TOWER='<svg viewBox="0 0 40 40" aria-hidden="true"><path d="M14 36h12l-2.2-20h-7.6z" fill="#f4f1ea"/><path d="M15.1 26h9.8l.5 4.6h-10.8zM16.2 16h7.6l.5 4.6h-8.6z" fill="#c8483a"/><rect x="15" y="10" width="10" height="6" rx="1.5" fill="#2a3640"/><rect class="lamp" x="16.6" y="11.2" width="6.8" height="3.8" rx="1"/><path d="M14 10 20 4l6 6z" fill="#c8483a"/><rect x="11" y="35" width="18" height="3" rx="1.2" fill="#2a3640"/></svg>';
+
+let N,reg,state,hist,sol,won,lvIndex=store.get("level",0),solved=store.get("solved",{}),hints,startT,elapsed,autoX=store.get("autoX",true),cells=[];
+if(lvIndex>=LEVELS.length)lvIndex=0;
+
+function solve(){const p=[];let res=null;(function rec(r,cm,rm){if(res)return;if(r===N){res=p.slice();return}
+  for(let c=0;c<N;c++){if(cm>>c&1)continue;const g=reg[r][c];if(rm>>g&1)continue;if(r&&Math.abs(c-p[r-1])<=1)continue;p[r]=c;rec(r+1,cm|1<<c,rm|1<<g)}})(0,0,0);return res}
+
+function load(i){
+  lvIndex=i;store.set("level",i);
+  reg=LEVELS[i].map(row=>[...row].map(ch=>parseInt(ch,36)));N=reg.length;
+  state=Array.from({length:N},()=>Array(N).fill(0)); // 0 leer, 1 Kreuz, 2 Turm
+  hist=[];won=false;hints=3;sol=solve();startT=performance.now();elapsed=0;
+  board.className="";board.innerHTML="";cells=[];
+  board.style.gridTemplateColumns="repeat("+N+",1fr)";
+  for(let r=0;r<N;r++){cells.push([]);for(let c=0;c<N;c++){
+    const d=document.createElement("div");d.className="c";d.dataset.r=r;d.dataset.c=c;d.style.background=COLORS[reg[r][c]];
+    const t=(r>0&&reg[r-1][c]!==reg[r][c])?3:(r>0?1:0),l=(c>0&&reg[r][c-1]!==reg[r][c])?3:(c>0?1:0);
+    d.style.borderTopWidth=t+"px";d.style.borderLeftWidth=l+"px";
+    d.setAttribute("role","gridcell");board.appendChild(d);cells[r].push(d)}}
+  $("lvl").textContent=i+1;$("winSheet").hidden=true;
+  const isl=$("isles");isl.innerHTML="";for(let g=0;g<N;g++){const s=document.createElement("span");s.className="isle";s.style.background=COLORS[g];isl.appendChild(s)}
+  resize();render();
+}
+function resize(){const st=$("stage");const s=Math.floor(Math.min(st.clientWidth,st.clientHeight));board.style.width=board.style.height=s+"px"}
+addEventListener("resize",()=>{if(N)resize()});
+
+function towers(){const t=[];for(let r=0;r<N;r++)for(let c=0;c<N;c++)if(state[r][c]===2)t.push([r,c]);return t}
+function analyse(){
+  const t=towers(),bad=new Set();
+  for(let i=0;i<t.length;i++)for(let j=i+1;j<t.length;j++){const [a,b]=t[i],[c,d]=t[j];
+    if(a===c||b===d||reg[a][b]===reg[c][d]||(Math.abs(a-c)<=1&&Math.abs(b-d)<=1)){bad.add(a*N+b);bad.add(c*N+d)}}
+  const blocked=new Set();
+  for(const [a,b] of t)for(let r=0;r<N;r++)for(let c=0;c<N;c++){if(r===a&&c===b)continue;
+    if(r===a||c===b||reg[r][c]===reg[a][b]||(Math.abs(r-a)<=1&&Math.abs(c-b)<=1))blocked.add(r*N+c)}
+  return{t,bad,blocked};
+}
+function render(){
+  const A=analyse();
+  for(let r=0;r<N;r++)for(let c=0;c<N;c++){const d=cells[r][c],s=state[r][c],k=r*N+c;
+    const want=s===2?"t":s===1?"x":(autoX&&A.blocked.has(k)?"a":"");
+    if(d.dataset.s!==want){d.dataset.s=want;d.innerHTML=s===2?TOWER+'<span class="glow"></span>':"";}
+    d.classList.toggle("x",s===1);d.classList.toggle("auto",want==="a");d.classList.toggle("bad",A.bad.has(k));
+    d.setAttribute("aria-label",(r+1)+"/"+(c+1)+(s===2?" Leuchtturm":s===1?" Kreuz":""))}
+  const done=new Set(A.t.filter(([r,c])=>!A.bad.has(r*N+c)).map(([r,c])=>reg[r][c]));
+  [...$("isles").children].forEach((e,g)=>e.classList.toggle("done",done.has(g)));
+  $("bUndo").disabled=!hist.length||won;$("hintCount").textContent=hints;$("bHint").disabled=won||!hints;
+  const g=$("goal");
+  if(won)g.innerHTML="<b>Gelöst!</b>";
+  else if(A.bad.size)g.innerHTML='<span class="err">Diese Türme stören sich.</span> Gleiche Zeile, Spalte, Insel oder zu nah.';
+  else if(!A.t.length)g.textContent="Tippe zweimal auf ein Feld, um einen Leuchtturm zu setzen.";
+  else g.innerHTML="Noch <b>"+(N-A.t.length)+"</b> "+(N-A.t.length===1?"Leuchtturm":"Leuchttürme")+" fehlen.";
+  if(!won&&A.t.length===N&&!A.bad.size)win(A.t);
+}
+function win(t){
+  won=true;elapsed=performance.now()-startT;
+  const best=solved[lvIndex];if(!best||elapsed<best){solved[lvIndex]=elapsed;store.set("solved",solved)}
+  board.classList.add("won");
+  // Lichtstrahlen aus jedem Turm
+  const cs=board.clientWidth/N;
+  t.forEach(([r,c],i)=>{for(let a=0;a<4;a++){const ray=document.createElement("span");ray.className="ray";
+    ray.style.setProperty("--len",(cs*2.4)+"px");ray.style.transform="rotate("+(a*90+45+i*17)+"deg)";
+    cells[r][c].appendChild(ray)}});
+  render();
+  const last=lvIndex===LEVELS.length-1;
+  $("winTitle").textContent=last?"Alle Küsten leuchten":"Die Küste leuchtet";
+  $("winText").textContent=(last?"Alle "+LEVELS.length+" Level geschafft. ":"")+"Zeit: "+fmt(elapsed)+(solved[lvIndex]<elapsed?" (Bestzeit "+fmt(solved[lvIndex])+")":" · neue Bestzeit");
+  $("bNext").textContent=last?"Nochmal von vorn":"Nächstes Level";
+  setTimeout(()=>{if(won)$("winSheet").hidden=false},1500);
+}
+const fmt=ms=>{const s=Math.floor(ms/1000);return Math.floor(s/60)+":"+String(s%60).padStart(2,"0")};
+setInterval(()=>{if(N&&!won)$("time").textContent=fmt(performance.now()-startT);else if(won)$("time").textContent=fmt(elapsed)},500);
+
+// ---------- Eingabe: Tippen schaltet um, Wischen malt Kreuze ----------
+let drag=null;
+function cellFrom(e){const el=document.elementFromPoint(e.clientX,e.clientY);const c=el&&el.closest(".c");return c&&board.contains(c)?[+c.dataset.r,+c.dataset.c]:null}
+function snap(){hist.push(state.map(r=>r.slice()));if(hist.length>300)hist.shift()}
+board.addEventListener("pointerdown",e=>{if(won)return;const p=cellFrom(e);if(!p)return;board.setPointerCapture(e.pointerId);
+  drag={start:p,moved:false,mode:state[p[0]][p[1]]===1?0:1,snapped:false}});
+board.addEventListener("pointermove",e=>{if(!drag)return;const p=cellFrom(e);if(!p)return;
+  if(!drag.moved&&p[0]===drag.start[0]&&p[1]===drag.start[1])return;
+  if(!drag.snapped){snap();drag.snapped=true}
+  if(!drag.moved){drag.moved=true;paint(drag.start)}
+  paint(p);
+});
+function paint([r,c]){if(state[r][c]===2)return;if(state[r][c]!==drag.mode){state[r][c]=drag.mode;render()}}
+function end(){if(!drag)return;if(!drag.moved){const [r,c]=drag.start;snap();state[r][c]=(state[r][c]+1)%3;render()}drag=null}
+board.addEventListener("pointerup",end);board.addEventListener("pointercancel",end);
+
+$("bUndo").onclick=()=>{if(!won&&hist.length){state=hist.pop();render()}};
+$("bReset").onclick=()=>{if(won)return;if(state.some(r=>r.some(x=>x))){snap();state=state.map(r=>r.map(()=>0));render()}};
+$("bHint").onclick=()=>{
+  if(won||!hints)return;
+  // falsch gesetzten Turm entfernen, sonst einen richtigen setzen
+  let target=null;
+  for(let r=0;r<N&&!target;r++)for(let c=0;c<N;c++)if(state[r][c]===2&&sol[r]!==c){target=[r,c,0];break}
+  if(!target)for(let r=0;r<N;r++)if(state[r][sol[r]]!==2){target=[r,sol[r],2];break}
+  if(!target)return;
+  hints--;snap();state[target[0]][target[1]]=target[2];render();
+  const d=cells[target[0]][target[1]];d.classList.remove("hint");void d.offsetWidth;d.classList.add("hint");
+};
+function openLevels(){
+  const g=$("levelGrid");g.innerHTML="";
+  LEVELS.forEach((rows,i)=>{const b=document.createElement("button");b.type="button";
+    b.innerHTML=(i+1)+"<small>"+(solved[i]?fmt(solved[i]):rows.length+"×"+rows.length)+"</small>";
+    b.className=(solved[i]?"done ":"")+(i===lvIndex?"cur":"");b.setAttribute("aria-label","Level "+(i+1)+(solved[i]?", gelöst":""));
+    b.onclick=()=>{$("levelSheet").hidden=true;load(i)};g.appendChild(b)});
+  $("autoX").checked=autoX;$("levelSheet").hidden=false;
+}
+$("autoX").onchange=e=>{autoX=e.target.checked;store.set("autoX",autoX);render()};
+$("bLevels").onclick=openLevels;
+$("bLevelClose").onclick=()=>$("levelSheet").hidden=true;
+$("bRules").onclick=()=>{$("levelSheet").hidden=true;$("help").hidden=false};
+$("bHelpOk").onclick=()=>{$("help").hidden=true;store.set("seenHelp",true)};
+$("bNext").onclick=()=>load((lvIndex+1)%LEVELS.length);
+
+load(lvIndex);
+if(!store.get("seenHelp",false))$("help").hidden=false;
+})();
+</script>
+
+</body></html>
