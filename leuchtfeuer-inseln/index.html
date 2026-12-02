@@ -33,8 +33,8 @@ h1 span{color:var(--beam)}
 .isle.done{opacity:1;transform:scale(1.12);box-shadow:0 0 10px rgba(255,198,92,.55)}
 .isle.done::after{content:"";width:6px;height:6px;border-radius:50%;background:#fff6e2}
 #stage{flex:1;min-height:0;display:flex;align-items:center;justify-content:center}
-#board{display:grid;touch-action:none;border-radius:12px;overflow:hidden;border:3px solid #02080e;background:#02080e;position:relative}
-.c{position:relative;display:grid;place-items:center;box-sizing:border-box;border:0 solid #02080e;cursor:pointer}
+#board{display:grid;aspect-ratio:1;box-sizing:border-box;touch-action:none;border-radius:12px;overflow:hidden;border:3px solid #02080e;background:#02080e;position:relative}
+.c{position:relative;display:grid;place-items:center;box-sizing:border-box;min-width:0;min-height:0;aspect-ratio:1;border:0 solid #02080e;cursor:pointer}
 .c::before{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(255,255,255,.10),rgba(0,0,0,.10));pointer-events:none}
 .c[data-s="t"]{z-index:2}
 #board.won .c[data-s="t"]{z-index:4}
@@ -45,12 +45,12 @@ h1 span{color:var(--beam)}
 .c.bad{box-shadow:inset 0 0 0 3px var(--ember)}
 .c.hint{animation:hint 1s ease-in-out 3}
 @keyframes hint{50%{box-shadow:inset 0 0 0 4px #fff}}
-.c svg{width:72%;height:72%;position:relative;z-index:1;filter:drop-shadow(0 2px 2px rgba(0,0,0,.45))}
+.c svg{width:74%;height:74%;position:absolute;left:13%;top:13%;z-index:1;filter:drop-shadow(0 2px 2px rgba(0,0,0,.45))}
 .c .glow{position:absolute;inset:-60%;background:radial-gradient(circle,rgba(255,214,140,.65),rgba(255,214,140,0) 60%);opacity:0;pointer-events:none;z-index:2;transition:opacity .5s}
 #board.won .c .glow{opacity:1}
 #board.won .c{filter:saturate(1.15) brightness(1.08);transition:filter .6s}
-.lamp{fill:#3a4a55;transition:fill .4s}
-#board.won .lamp{fill:#ffd27a}
+.lamp{fill:#ffd27a;transition:fill .4s}
+#board.won .lamp{fill:#fff6d6}
 .ray{position:absolute;left:50%;top:50%;width:0;height:0;pointer-events:none;z-index:3}
 .ray::before{content:"";position:absolute;left:0;top:-3px;height:6px;width:0;border-radius:3px;
   background:linear-gradient(90deg,rgba(255,214,140,.9),rgba(255,214,140,0));transform-origin:0 50%}
@@ -95,11 +95,11 @@ button:disabled{opacity:.35}
     </div>
   </header>
   <div class="rules" aria-label="Regeln">
-    <div class="rule"><svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><rect x="1" y="1" width="20" height="20" rx="4" fill="#3f8fbf"/><circle cx="11" cy="11" r="4" fill="#fff6e2"/></svg>1 Turm pro Insel</div>
+    <div class="rule"><svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><rect x="1" y="1" width="20" height="20" rx="4" fill="#3f8fbf"/><circle cx="11" cy="11" r="4" fill="#fff6e2"/></svg>1 Feuer pro Insel</div>
     <div class="rule"><svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><rect x="1" y="8" width="20" height="6" rx="2" fill="#7d97a6"/><rect x="8" y="1" width="6" height="20" rx="2" fill="#7d97a6"/><circle cx="11" cy="11" r="3.4" fill="#fff6e2"/></svg>1 pro Zeile und Spalte</div>
-    <div class="rule"><svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><circle cx="6" cy="6" r="4" fill="#fff6e2"/><circle cx="16" cy="16" r="4" fill="#fff6e2"/><path d="M3 19 19 3" stroke="#ff6b4a" stroke-width="2.4" stroke-linecap="round"/></svg>Türme berühren sich nie</div>
+    <div class="rule"><svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><circle cx="6" cy="6" r="4" fill="#fff6e2"/><circle cx="16" cy="16" r="4" fill="#fff6e2"/><path d="M3 19 19 3" stroke="#ff6b4a" stroke-width="2.4" stroke-linecap="round"/></svg>Feuer berühren sich nie</div>
   </div>
-  <div class="isles" id="isles" aria-label="Inseln mit Leuchtturm"></div>
+  <div class="isles" id="isles" aria-label="Inseln mit Leuchtfeuer"></div>
   <div id="stage"><div id="board" role="grid" aria-label="Spielfeld"></div></div>
   <div class="goal" id="goal" aria-live="polite"></div>
   <nav>
@@ -114,11 +114,11 @@ button:disabled{opacity:.35}
   <div class="card">
     <h2>Jede Insel braucht ihr Licht</h2>
     <ul>
-      <li>Setz auf jede farbige Insel genau <b>einen</b> Leuchtturm.</li>
-      <li>In jeder Zeile und jeder Spalte steht auch genau einer.</li>
-      <li>Zwei Türme dürfen sich nie berühren, auch nicht schräg.</li>
+      <li>Setz auf jede farbige Insel genau <b>ein</b> Leuchtfeuer.</li>
+      <li>In jeder Zeile und jeder Spalte brennt auch genau eins.</li>
+      <li>Zwei Feuer dürfen sich nie berühren, auch nicht schräg.</li>
     </ul>
-    <p style="margin-bottom:16px"><b>Tippen:</b> einmal für ein Kreuz, zweimal für einen Leuchtturm, dreimal zum Leeren. Über Felder wischen setzt viele Kreuze auf einmal.</p>
+    <p style="margin-bottom:16px"><b>Tippen:</b> einmal für ein Kreuz, zweimal für ein Leuchtfeuer, dreimal zum Leeren. Über Felder wischen setzt viele Kreuze auf einmal.</p>
     <button class="primary" id="bHelpOk" type="button">Los geht's</button>
   </div>
 </div>
@@ -149,7 +149,7 @@ const COLORS=["#c9a43a","#3f8fbf","#b85d5d","#7b62b8","#4fa37a","#d0803f","#36a3
 const store={get(k,d){try{const v=localStorage.getItem("lf2_"+k);return v==null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem("lf2_"+k,JSON.stringify(v))}catch(e){}}};
 const $=id=>document.getElementById(id);
 const board=$("board");
-const TOWER='<svg viewBox="0 0 40 40" aria-hidden="true"><path d="M14 36h12l-2.2-20h-7.6z" fill="#f4f1ea"/><path d="M15.1 26h9.8l.5 4.6h-10.8zM16.2 16h7.6l.5 4.6h-8.6z" fill="#c8483a"/><rect x="15" y="10" width="10" height="6" rx="1.5" fill="#2a3640"/><rect class="lamp" x="16.6" y="11.2" width="6.8" height="3.8" rx="1"/><path d="M14 10 20 4l6 6z" fill="#c8483a"/><rect x="11" y="35" width="18" height="3" rx="1.2" fill="#2a3640"/></svg>';
+const TOWER='<svg viewBox="0 0 40 40" aria-hidden="true"><path d="M20 3c4.6 5.2 8.6 9.6 8.6 14.6 0 3.7-3 6.4-8.6 6.4s-8.6-2.7-8.6-6.4C11.4 12.6 15.4 8.2 20 3z" fill="#ff7a3a"/><path class="lamp" d="M20 10.5c2.6 3 4.4 5.4 4.4 7.9 0 2-1.8 3.4-4.4 3.4s-4.4-1.4-4.4-3.4c0-2.5 1.8-4.9 4.4-7.9z"/><path d="M8 21.5h24l-3 7.5H11z" fill="#2a3640"/><path d="M8 21.5h24l-.8 2H8.8z" fill="#4a5a66"/><path d="M17 29h6l1.6 6h-9.2z" fill="#2a3640"/><rect x="12" y="35" width="16" height="2.6" rx="1.2" fill="#2a3640"/></svg>';
 
 let N,reg,state,hist,sol,won,lvIndex=store.get("level",0),solved=store.get("solved",{}),hints,startT,elapsed,autoX=store.get("autoX",true),cells=[];
 if(lvIndex>=LEVELS.length)lvIndex=0;
@@ -163,7 +163,7 @@ function load(i){
   state=Array.from({length:N},()=>Array(N).fill(0)); // 0 leer, 1 Kreuz, 2 Turm
   hist=[];won=false;hints=3;sol=solve();startT=performance.now();elapsed=0;
   board.className="";board.innerHTML="";cells=[];
-  board.style.gridTemplateColumns="repeat("+N+",1fr)";
+  board.style.gridTemplateColumns=board.style.gridTemplateRows="repeat("+N+",minmax(0,1fr))";
   for(let r=0;r<N;r++){cells.push([]);for(let c=0;c<N;c++){
     const d=document.createElement("div");d.className="c";d.dataset.r=r;d.dataset.c=c;d.style.background=COLORS[reg[r][c]];
     const t=(r>0&&reg[r-1][c]!==reg[r][c])?3:(r>0?1:0),l=(c>0&&reg[r][c-1]!==reg[r][c])?3:(c>0?1:0);
@@ -192,15 +192,15 @@ function render(){
     const want=s===2?"t":s===1?"x":(autoX&&A.blocked.has(k)?"a":"");
     if(d.dataset.s!==want){d.dataset.s=want;d.innerHTML=s===2?TOWER+'<span class="glow"></span>':"";}
     d.classList.toggle("x",s===1);d.classList.toggle("auto",want==="a");d.classList.toggle("bad",A.bad.has(k));
-    d.setAttribute("aria-label",(r+1)+"/"+(c+1)+(s===2?" Leuchtturm":s===1?" Kreuz":""))}
+    d.setAttribute("aria-label",(r+1)+"/"+(c+1)+(s===2?" Leuchtfeuer":s===1?" Kreuz":""))}
   const done=new Set(A.t.filter(([r,c])=>!A.bad.has(r*N+c)).map(([r,c])=>reg[r][c]));
   [...$("isles").children].forEach((e,g)=>e.classList.toggle("done",done.has(g)));
   $("bUndo").disabled=!hist.length||won;$("hintCount").textContent=hints;$("bHint").disabled=won||!hints;
   const g=$("goal");
   if(won)g.innerHTML="<b>Gelöst!</b>";
-  else if(A.bad.size)g.innerHTML='<span class="err">Diese Türme stören sich.</span> Gleiche Zeile, Spalte, Insel oder zu nah.';
-  else if(!A.t.length)g.textContent="Tippe zweimal auf ein Feld, um einen Leuchtturm zu setzen.";
-  else g.innerHTML="Noch <b>"+(N-A.t.length)+"</b> "+(N-A.t.length===1?"Leuchtturm":"Leuchttürme")+" fehlen.";
+  else if(A.bad.size)g.innerHTML='<span class="err">Diese Feuer stören sich.</span> Gleiche Zeile, Spalte, Insel oder zu nah.';
+  else if(!A.t.length)g.textContent="Tippe zweimal auf ein Feld, um ein Leuchtfeuer zu entzünden.";
+  else g.innerHTML="Noch <b>"+(N-A.t.length)+"</b> Feuer "+(N-A.t.length===1?"fehlt.":"fehlen.");
   if(!won&&A.t.length===N&&!A.bad.size)win(A.t);
 }
 function win(t){
